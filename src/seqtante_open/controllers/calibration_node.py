@@ -455,9 +455,10 @@ class CalibrationNode(ABC, Generic[ResultT]):
     ) -> int:
         """Run ``qprogram`` ``repetitions`` times, stream the running average with ``write``, and return the measurement id.
 
-        Every node measures through here (QHC-1932): the stream array is built the same way, and only how
-        the averaged acquisitions land in it differs (:func:`write_per_point`, :func:`write_whole`, or a
-        node's own). After every execution the stream holds the average over the executions so far, so an
+        A node that runs one QProgram measures through here (QHC-1932), and only how the averaged
+        acquisitions land in the stream differs (:func:`write_per_point`, :func:`write_whole`, or a node's
+        own). A node that runs several QPrograms executes them itself, as ``landau_zener`` does; both build
+        the stream array with :meth:`_stream_array`, so every measurement is stored alike. After every execution the stream holds the average over the executions so far, so an
         interrupted run keeps what it measured.
 
         Raises:
