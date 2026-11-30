@@ -30,5 +30,29 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Automatic calibration runner")
     parser.add_argument("--platform_path", required=True, help="Path to the runcard or platform configuration")
     parser.add_argument("--config_path", required=True, help="Path to the YAML configuration file")
+    parser.add_argument(
+        "--pipelines",
+        nargs="*",
+        default=None,
+        help="Names of the pipelines to run. Omit to run every enabled pipeline.",
+    )
+    parser.add_argument(
+        "--calibration",
+        default=None,
+        help="Path to the run's calibration file (a serialized Calibration, ADR-0001). The nodes read "
+        "and write it, and an unselected dependency is satisfied from it.",
+    )
+    parser.add_argument(
+        "--no-report",
+        dest="report",
+        action="store_false",
+        help="Skip the PDF report at the end of the run (ADR-0009). The report module is not imported.",
+    )
     args = parser.parse_args()
-    CalibrationRun(args.platform_path, args.config_path)
+    CalibrationRun(
+        args.platform_path,
+        args.config_path,
+        pipelines=args.pipelines,
+        calibration=args.calibration,
+        report=args.report,
+    )

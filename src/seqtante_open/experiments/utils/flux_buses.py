@@ -16,6 +16,8 @@
 import re
 from typing import Any
 
+from qili_qprograms.bus_alias import Axis, Role, bus_alias
+from qili_qprograms.targets import CouplerTarget
 from qililab.platform.platform import Platform
 
 
@@ -29,7 +31,7 @@ def apply_flux_filters(
         targets = [t for t in targets if t.startswith("q")]
     if "c" in filters:
         targets = [t for t in targets if t.startswith("c")]
-    req = set()
+    req: set[Axis] = set()
     if "flux_x" in filters:
         req.add("x")
     if "flux_z" in filters:
@@ -69,17 +71,16 @@ def get_all_flux_buses(platform: Platform) -> list[str]:
     return apply_flux_filters(targets=targets, qubit_loops=qubit_loops, coupler_loops=coupler_loops)
 
 
-def _axes_for_loops(num_loops: int):
+def _axes_for_loops(num_loops: int) -> tuple[Axis, ...]:
     return ("z",) if num_loops == 1 else ("x", "z")
 
 
-def _ch_qubit(q: int, axis: str) -> str:
-    return f"flux_q{q}_{axis}"
+def _ch_qubit(q: int, axis: Axis) -> str:
+    return bus_alias(f"q{q}", Role.flux, axis)
 
 
-def _ch_coupler(a: int, b: int, axis: str) -> str:
-    a, b = sorted((a, b))
-    return f"flux_c{a}_{b}_{axis}"
+def _ch_coupler(a: int, b: int, axis: Axis) -> str:
+    return bus_alias(CouplerTarget.between(a, b), Role.flux, axis)
 
 
 def coupler_readout_qubit(couplers: list[str], coupler_readout_overwrite: dict[str, str]):
@@ -96,4 +97,4 @@ def x_loop_readout_flux(qubit: str, qubit_loops: int, parameters: dict[str, Any]
     if qubit_loops < 2:
         return None
     flux = parameters.get(qubit, {}).get("x_loop_readout_flux", parameters.get("x_loop_readout_flux"))
-    return (f"flux_{qubit}_x", flux) if flux else None
+    return (bus_alias(qubit, Role.flux, "x"), flux) if flux is not None else None

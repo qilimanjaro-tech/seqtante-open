@@ -15,7 +15,7 @@
 import os
 from abc import ABC
 from functools import cached_property
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Generic, TypedDict, TypeVar, cast
 
 import numpy as np
 import plotly.graph_objects as go
@@ -24,7 +24,7 @@ from qililab.data_management import build_platform
 from scipy.special import erf as _erf
 from xarray import DataArray
 
-from seqtante_open.outputs import output_controller
+from seqtante_open.outputs import FittedParameter, output_controller
 
 if TYPE_CHECKING:
     from qililab.platform.platform import Platform
@@ -35,8 +35,27 @@ RENDER_FORMAT = "png"
 RENDER_SCALE = 2  # pixel multiplier on the figure's layout size
 
 
-class FittingClass(ABC):
-    """Base class for all fittings."""
+class LorentzianFit(TypedDict):
+    """What :meth:`FittingClass.fit_lorentzian` reports; every value NaN for a flat trace or a failed fit."""
+
+    amplitude: float
+    center: float
+    #: Full width at half maximum, in the units of the swept values.
+    width: float
+    offset: float
+    r_squared: float
+
+
+#: What a fit's :meth:`FittingClass.fit` produces, per subclass (usually a ``TypedDict``).
+ResultsT = TypeVar("ResultsT")
+
+
+class FittingClass(ABC, Generic[ResultsT]):
+    """Base class for all fittings.
+
+    A subclass's :meth:`fit` assigns :attr:`results`, and every fitted value is read through it. Reading
+    :attr:`results` before a successful fit raises, so no method has to remember to check first.
+    """
 
     def __init__(
         self,
@@ -58,8 +77,10 @@ class FittingClass(ABC):
         )
         self.array, self.loops = self.measurement.load_h5()
 
+        self.fitting: dict[str, float] = {}
         self.path = path
         self.target = target
+        self._results: ResultsT | None = None
 
     @cached_property
     def platform(self) -> "Platform":
@@ -74,22 +95,77 @@ class FittingClass(ABC):
     def plot(self):
         """Plots the fitted data. if a folder is given, it saves ther plot, else it shows it."""
 
+    @property
+    def results(self) -> ResultsT:
+        """What :meth:`fit` produced.
+
+        Raises:
+            RuntimeError: before :meth:`fit` has assigned a result, or after a fit that found none.
+        """
+        if self._results is None:
+            raise RuntimeError(f"{type(self).__name__} has no fit result: call fit() first.")
+        return self._results
+
+    @results.setter
+    def results(self, value: ResultsT) -> None:
+        self._results = value
+
     def fit_and_plot(self):
         """Sequentially does the fit and the plot functions."""
         self.fit()
         self.plot()
 
-    def save_plot(self, fig: go.Figure, title: str) -> str | None:
+    def add_fitted_parameter(self, parameter: FittedParameter, value: float):
+        """Collect a fitted parameter in memory, for :meth:`save_fitting_to_database` to write.
+
+        Args:
+            parameter (FittedParameter): Name the value is stored under.
+            value (float): Fitted value, rounded to 6 decimals.
+        """
+        self.fitting[parameter.value] = round(float(value), 6)
+
+    def save_fitting_to_database(self):
+        """Write the collected parameters to the ``fitting_parameters`` column of the measurement entry.
+
+        Only the parameters listed in ``storage.parameters_to_save`` are written, or all of them when it
+        is not set. Nothing is written when ``output_controller.fitting_saving_enabled`` is false.
+        """
+        if not output_controller.fitting_saving_enabled:
+            return
+        parameters = self._filtered_fitting()
+        if parameters:
+            output_controller.db_manager.add_fitting(id=self.id, parameters=parameters)
+
+    def _filtered_fitting(self) -> dict[str, float]:
+        if output_controller.parameters_to_save is None:
+            return dict(self.fitting)
+        return {k: v for k, v in self.fitting.items() if k in output_controller.parameters_to_save}
+
+    def save_fitting_path_to_database(self, filepath: str):
+        """Write ``filepath`` to the ``fitting_path`` column of the measurement entry.
+
+        Nothing is written when ``output_controller.fitting_saving_enabled`` is false.
+
+        Args:
+            filepath (str): Path of the fit's representative plot.
+        """
+        if not output_controller.fitting_saving_enabled:
+            return
+        output_controller.db_manager.add_fitting(id=self.id, path=filepath)
+
+    def save_plot(self, fig: go.Figure, title: str, save_to_db: bool = True) -> str | None:
         """Write ``fig`` under :attr:`path`, or show it when there is no path.
 
         Args:
             fig (go.Figure): Figure to render.
             title (str): Basename for the file. Newlines are stripped, so a plot
                 title broken across lines can be passed straight in.
+            save_to_db (bool, optional): Store the written path as the fit's representative plot with
+                :meth:`save_fitting_path_to_database`, so the measurement entry points at it. Defaults to True
+                (QHC-1932): every fit stores its plot's path.
 
         Returns:
             str | None: Path written, or None when the figure was shown instead.
-                Fits that register their output with ``add_fitting`` need the path.
         """
         if not self.path:
             fig.show()
@@ -99,6 +175,8 @@ class FittingClass(ABC):
         filename = title.replace("\n", "").strip()
         filepath = os.path.join(self.path, f"{filename}.{RENDER_FORMAT}")
         fig.write_image(filepath, format=RENDER_FORMAT, scale=RENDER_SCALE)
+        if save_to_db:
+            self.save_fitting_path_to_database(filepath)
         return filepath
 
     # ----------------- Data-processing------------------
@@ -281,64 +359,94 @@ class FittingClass(ABC):
         return np.concatenate((cdf_prep0, cdf_prep1))
 
     @staticmethod
+    def lorentzian(x, amplitude: float, center: float, width: float, offset: float):
+        """A Lorentzian line of peak height ``amplitude`` (negative for a dip) and full width ``width`` at half maximum."""
+        return amplitude / (1 + ((x - center) / (0.5 * width)) ** 2) + offset
+
+    @staticmethod
+    def lorentzian_initial_guess(
+        x_values: np.ndarray, y_values: np.ndarray, dip: bool | None = None
+    ) -> dict[str, float]:
+        """A starting point for :meth:`lorentzian`, read off the trace, keyed by its parameter names.
+
+        The baseline is the median of the window's edges; the line is a dip when ``dip`` says so, or,
+        when it is ``None``, when the trace's mean sits below the baseline; the centre is the extremum, the
+        height its distance from the baseline, and the width the span of the points past half that height
+        (a tenth of the window when fewer than two are). Nothing depends on where the window sits in
+        frequency or on the signal's scale.
+        """
+        x = np.asarray(x_values, dtype=float)
+        y = np.asarray(y_values, dtype=float)
+        edge = max(3, len(y) // 10)
+        offset = float(np.median(np.concatenate([y[:edge], y[-edge:]])))
+        if dip is None:
+            dip = bool(np.mean(y) < offset)
+        extreme = int(np.argmin(y) if dip else np.argmax(y))
+        height = float(y[extreme] - offset)
+        half = offset + height / 2
+        past_half = y < half if dip else y > half
+        span = float(np.ptp(x))
+        width = float(np.ptp(x[past_half])) if past_half.sum() > 1 else span / 10
+        return {"amplitude": height, "center": float(x[extreme]), "width": max(width, span / 100), "offset": offset}
+
+    @staticmethod
+    def fit_lorentzian(x_values: np.ndarray, y_values: np.ndarray) -> LorentzianFit:
+        """Fit :meth:`lorentzian` to a trace and report its parameters and R²; the one Lorentzian fit (QHC-1932).
+
+        A bounded local least-squares fit from :meth:`lorentzian_initial_guess`: the centre inside the
+        window, the width between a hundredth of the window and the whole of it, the height within the
+        trace's range and the baseline within its values. It fits once from a peak and once from a dip
+        and keeps the higher R²: a line near the window's edge pulls the edge baseline, so the trace's
+        mean alone can pick the wrong sign and start the local fit on a noise extremum. A fit that does
+        not converge is dropped, since its last iterate could still pass a caller's checks. So is a fit
+        whose centre lies within one sample spacing of either end of the window: the centre is bounded
+        to the window, so a line just outside it is fit with its centre pinned on the edge, and the tail
+        alone can reach a good R². A flat trace, or no fit kept, has every parameter and R² NaN, so a
+        caller's R² check rejects it.
+        """
+        x = np.asarray(x_values, dtype=float)
+        y = np.asarray(y_values, dtype=float)
+        nan = float("nan")
+        failed = LorentzianFit(amplitude=nan, center=nan, width=nan, offset=nan, r_squared=nan)
+        y_range, span = float(np.ptp(y)), float(np.ptp(x))
+        if y_range == 0 or span == 0:
+            return failed
+        ss_tot = float(np.sum((y - np.mean(y)) ** 2))
+        # Centres closer than one sample spacing to an end of the window are not resolved inside it.
+        margin = span / (x.size - 1)
+        lowest, highest = float(x.min()) + margin, float(x.max()) - margin
+        best = failed
+        for dip in (False, True):
+            guess = FittingClass.lorentzian_initial_guess(x, y, dip=dip)
+            model = Model(FittingClass.lorentzian)
+            model.set_param_hint("amplitude", value=guess["amplitude"], min=-y_range, max=y_range)
+            model.set_param_hint("center", value=guess["center"], min=float(x.min()), max=float(x.max()))
+            model.set_param_hint("width", value=guess["width"], min=span / 100, max=span)
+            model.set_param_hint("offset", value=guess["offset"], min=float(y.min()), max=float(y.max()))
+            try:
+                fit = model.fit(data=y, params=model.make_params(), x=x, method="least_squares")
+            except (ValueError, RuntimeError):
+                continue
+            if not fit.success or not lowest <= fit.params["center"].value <= highest:
+                continue
+            r_squared = 1.0 - float(np.sum((y - fit.best_fit) ** 2)) / ss_tot
+            if np.isnan(best["r_squared"]) or r_squared > best["r_squared"]:
+                best = LorentzianFit(
+                    amplitude=float(fit.params["amplitude"].value),
+                    center=float(fit.params["center"].value),
+                    width=float(fit.params["width"].value),
+                    offset=float(fit.params["offset"].value),
+                    r_squared=r_squared,
+                )
+        return best
+
+    @staticmethod
     def lorentzian_fit(y_values, x_values):
-        """Fits the data to a lorentzian"""
-
-        def lorentzian(x, amplitude, center, width, offset):
-            return amplitude / (1 + ((x - center) / (0.5 * width)) ** 2) + offset
-
-        # Fit signal
-        fit_signal = y_values
-
-        # Lorentzian fit
-        mod = Model(lorentzian)
-
-        # Set initial parameter values
-        initial_amp = np.max(fit_signal) - np.min(fit_signal)
-        if (np.mean(fit_signal) - np.min(fit_signal)) ** 2 > (np.mean(fit_signal) - np.max(fit_signal)) ** 2:
-            # if the mean of the values is closer to the maximum, it means we have negative amplitude!
-            initial_amp = -initial_amp
-
-        mod.set_param_hint(
-            "amplitude",
-            value=initial_amp,
-            min=-abs(np.max(fit_signal) - np.min(fit_signal)),
-            max=abs(np.max(fit_signal) - np.min(fit_signal)),
-        )
-        mod.set_param_hint("center", value=np.mean(x_values), min=np.min(x_values), max=np.max(x_values))
-        mod.set_param_hint(
-            "width",
-            value=(np.max(x_values) - np.min(x_values)) / 10,
-            min=(np.max(x_values) - np.min(x_values)) / 100,
-            max=(np.max(x_values) - np.min(x_values)),
-        )
-        mod.set_param_hint("offset", value=np.mean(fit_signal), min=np.min(fit_signal), max=np.max(fit_signal))
-
-        params = mod.make_params()
-        fit = mod.fit(data=fit_signal, params=params, x=x_values, method="differential_evolution")
-
-        # Update r_squared value
-        r_squared = fit.rsquared
-
-        fitted_amplitude = fit.params["amplitude"].value
-        fitted_center = fit.params["center"].value
-        fitted_width = fit.params["width"].value
-        fitted_offset = fit.params["offset"].value
-
-        popt = [fitted_amplitude, fitted_center, fitted_width, fitted_offset]
-
-        if fitted_amplitude < 0:
-            fitted_if = x_values[
-                np.argmin(lorentzian(x_values, fitted_amplitude, fitted_center, fitted_width, fitted_offset))
-            ]
-        else:
-            fitted_if = x_values[
-                np.argmax(lorentzian(x_values, fitted_amplitude, fitted_center, fitted_width, fitted_offset))
-            ]
-
-        fit_values = lorentzian(x_values, *popt)
-
-        return fitted_if, fit_values, r_squared
+        """``(centre, fitted curve, R²)`` of :meth:`fit_lorentzian`, for the callers that take the tuple."""
+        x = np.asarray(x_values, dtype=float)
+        fit = FittingClass.fit_lorentzian(x, y_values)
+        params = (fit["amplitude"], fit["center"], fit["width"], fit["offset"])
+        return fit["center"], FittingClass.lorentzian(x, *params), fit["r_squared"]
 
     @staticmethod
     def sinus(x, a, b, c, d):
@@ -368,3 +476,50 @@ class FittingClass(ABC):
     @staticmethod
     def cosfunc(phi, a, omega, offset, phase_offset):
         return offset + a * np.cos(omega * phi + phase_offset)
+
+    @staticmethod
+    def oscillation_initial_guess(
+        x_array: np.typing.ArrayLike, y_array: np.typing.ArrayLike, *, free_phase: bool = True
+    ) -> dict[str, float]:
+        """A starting point for fitting :meth:`cosfunc` to an oscillating trace, keyed by its parameter names.
+
+        Scans angular frequencies from an eighth of a period over the window up to the sampling's Nyquist
+        limit and, at each, fits the offset and the cosine (and the sine, with ``free_phase``) by linear
+        least squares, keeping the frequency with the smallest residual. An FFT peak cannot do this for a
+        trace holding one or two periods: its bins are a whole period per window apart, and a local fit
+        started from the wrong bin settles in a neighbouring minimum.
+
+        Args:
+            x_array: The swept values.
+            y_array: The trace.
+            free_phase: Fit the phase as well. Without it ``phase_offset`` is 0 and ``a`` is signed.
+
+        Returns:
+            ``a``, ``omega``, ``offset`` and ``phase_offset``. ``omega`` is 0 when ``x_array`` spans no range.
+        """
+        x = np.asarray(x_array, dtype=float)
+        y = np.asarray(y_array, dtype=float)
+        span = float(np.ptp(x))
+        if span == 0:
+            return {"a": 0.0, "omega": 0.0, "offset": float(np.mean(y)), "phase_offset": 0.0}
+        step = span / (len(x) - 1)
+        best_residual, best_omega, best_coefficients = np.inf, 0.0, np.zeros(3)
+        # 10 frequencies per FFT bin over the scanned range.
+        for omega in np.linspace(np.pi / (4 * span), np.pi / step, 10 * len(x)):
+            columns = [np.ones_like(x), np.cos(omega * x)] + ([np.sin(omega * x)] if free_phase else [])
+            basis = np.column_stack(columns)
+            coefficients = np.linalg.lstsq(basis, y, rcond=None)[0]
+            residual = float(np.sum((basis @ coefficients - y) ** 2))
+            if residual < best_residual:
+                best_residual, best_omega, best_coefficients = residual, float(omega), coefficients
+        offset, cosine = float(best_coefficients[0]), float(best_coefficients[1])
+        if not free_phase:
+            return {"a": cosine, "omega": best_omega, "offset": offset, "phase_offset": 0.0}
+        # The cosine and sine coefficients are a·cos(phase) and -a·sin(phase).
+        sine = float(best_coefficients[2])
+        return {
+            "a": float(np.hypot(cosine, sine)),
+            "omega": best_omega,
+            "offset": offset,
+            "phase_offset": float(np.arctan2(-sine, cosine)),
+        }

@@ -7,7 +7,7 @@ urls = {Repository = "https://github.com/qilimanjaro-tech/seqtante-open"}
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.11, <3.14"
+requires-python = ">=3.11.5, <3.14"
 keywords = ["quantum control"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -22,18 +22,28 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
 ]
 dependencies = [
-    "qililab >= 0.35.2, < 0.36",
+    "qililab >= 0.36.0, < 0.38",
     "kaleido>=1.2.0",
     "lmfit>=1.3.2",
     "loguru>=0.7.3",
     "networkx>=3.1",
     "numpy>=1.26",
     "plotly>=6.0.0",
+    "pydantic>=2.0",
     "pyyaml>=6.0.2",
     "qcodes",
+    "qili-qprograms>=0.1.0, <0.2.0",
     "ruamel-yaml>=0.18.10",
     "scipy>=1.15",
     "xarray>=2024.7.0",
+]
+
+[project.optional-dependencies]
+# The PDF report (ADR-0009). plotly/kaleido (plot rendering) are already core, so the extra is just
+# the PDF assembly library. Pulled in only when the report runs; a calibration run never needs it.
+report = [
+    "reportlab>=4.2.0",
+    "pillow>=10.0.0",
 ]
 
 [dependency-groups]
@@ -87,6 +97,7 @@ url = "https://aws@qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.c
 [tool.uv.sources]
 qililab = { index = "qilimanjaro" }
 qpysequence = { index = "qilimanjaro" }
+qili-qprograms = { index = "qilimanjaro" }
 
 [tool.ruff]
 line-length = 120

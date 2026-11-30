@@ -52,10 +52,16 @@ Installable with `pip` as shown below.
 
 ## Installation
 
-Releases are published to Qilimanjaro's internal CodeArtifact index, together with `qililab` and `qpysequence`. With that index configured, install an exact version:
+Releases are published to Qilimanjaro's internal CodeArtifact index, together with `qililab`, `qpysequence` and `qili-qprograms`. With that index configured, install an exact version:
 
 ```bash
-uv pip install "seqtante-open==0.1.2"
+uv pip install "seqtante-open==0.2.0"
+```
+
+The PDF report at the end of a run (ADR-0009) needs the `report` extra. Without it, the run logs a warning and finishes without a report:
+
+```bash
+uv pip install "seqtante-open[report]==0.2.0"
 ```
 
 Every merge to `main` that passes Tests and Code Quality also publishes a development version, for example `0.1.3.dev2`, where `2` is the number of merges since the last release. Installers skip development versions unless you ask for one, so pin the exact version you need in the same way. `import seqtante_open; seqtante_open.__version__` shows the version installed. Quote it in bug reports and calibration records.
@@ -102,7 +108,10 @@ python -m seqtante_open.autocalibration \
 Options:
 
 * `--platform_path` : path to `qililab` runcard / platform configuration
-* `--config_path`   : path to the YAML calibration DAG
+* `--config_path`   : path to the YAML calibration tree
+* `--calibration`   : path to the run's calibration file, a serialized `Calibration` (ADR-0001). The nodes read and write it, and a dependency on a pipeline that is not run is satisfied from it
+* `--pipelines`     : names of the pipelines to run. Omit it to run every enabled pipeline
+* `--no-report`     : skip the PDF report at the end of the run (ADR-0009)
 
 ## Storage & database
 
@@ -126,6 +135,19 @@ storage:
   * `qaas` is not supported and raises an error.
 
   If it is not set here, the `database_schema` key of the `.ini` section is used. Set it in one of the two, since `qililab` falls back to `measurements`.
+
+### Fitting results
+
+Fits save their results on the measurement's database entry: the fitted parameters in `fitting_parameters` and the path of their representative plot in `fitting_path`. Two optional `storage` keys control it:
+
+```yaml
+storage:
+  save_to_database: true                    # default: true
+  parameters_to_save: ["t1", "readout_if"]  # default: all
+```
+
+* `save_to_database` turns every fitting write on or off.
+* `parameters_to_save` lists the fitted parameters to save, out of the `FittedParameter` values in `seqtante_open.outputs`. When omitted, all of them are saved. Values are rounded to 6 decimals.
 
 In the `extra` section of the log config, `RUN_ID` is replaced by the id of the current calibration or sequence run in the database.
 

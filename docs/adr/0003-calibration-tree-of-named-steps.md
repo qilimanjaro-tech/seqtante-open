@@ -12,8 +12,8 @@ cooldown: CD79-Mimas
 targets: [q1, q14]
 
 defaults:
-  two_tone: {freq_sweep: [-5e6, 5e6, 101], averages: 10000}
-  rabi:     {amplitude_sweep: [0.02, 0.8, 40], averages: 10000}
+  two_tone: {drive_if_sweep: [-5e6, 5e6, 101], averages: 10000}
+  rabi:     {drive_amplitude_sweep: [0.02, 0.8, 40], averages: 10000}
 
 pipelines:
   sweet_spot:
@@ -22,7 +22,7 @@ pipelines:
         experiment: two_tone_vs_flux
         analysis: parabola_vertex
         operating_point: sweet_spot
-        loop: z
+        flux_axis: z
         flux_sweep: [-0.02, 0.02, 11]
       two_tone_sweet_spot:
         experiment: two_tone
@@ -57,14 +57,15 @@ pipelines:
       reset_flux:
         experiment: reset_point_search
         operating_point: reset
-        target_frequency: [2.79e9, 2.81e9]
+        target_freq_min: 2.79e9
+        target_freq_max: 2.81e9
       rabi_reset:
         experiment: rabi
         analysis: readout_levels
         operating_point: reset
         overrides:
           - targets: [q14]
-            amplitude_sweep: [0.02, 0.5, 25]
+            drive_amplitude_sweep: [0.02, 0.5, 25]
       lz:
         experiment: landau_zener
         operating_point: reset
@@ -76,10 +77,11 @@ pipelines:
 - Steps in a pipeline run in order, each after the one before. A pipeline's `after` names the step, or list of steps, that must have succeeded for that target before its first step runs. Branches are separate pipelines; joins are an `after` list.
 - A failure for a target skips the rest of its pipeline and, transitively, every pipeline whose `after` names a failed or skipped step, for that target only. The run continues for other targets and for every other pipeline: if `two_tone_sweet_spot` fails for q14, `t1` and `t2` are skipped for q14, but `lz`, which is `after: sweet_spot_flux`, still runs.
 - A pipeline is switched off in the file with `enabled: false`, and a run can be launched with only some pipelines (`--pipelines lz`). A dependency on a step that is not run this time is satisfied by the values already in the calibration file.
-- Benchmark `thresholds` carry their unit, so a reader sees `50 us` rather than `50e3`. The parser converts each value to the unit the benchmark reports, which the node class declares, and a threshold with no unit, or with a unit of the wrong kind, is an error. Time thresholds take `ns`, `us` (or `µs`) and `ms`; a dimensionless metric such as the Landau-Zener χ²ᵣ takes a plain number. The node class also declares the direction, so the tree does not set it: T1 and T2 are better higher, χ²ᵣ is better lower. With higher-is-better, a value at or above `passed` is Passed, at or above `warning` is Warning, and below it Failed; lower-is-better mirrors this. The report shows the unit and the direction next to the threshold.
+- Benchmark `thresholds` carry their unit, so a reader sees `50 us` rather than `50e3`. The parser converts each value to the unit the benchmark reports, which the node class declares, and a threshold with no unit, or with a unit of the wrong kind, is an error. Time thresholds take `ns`, `us` (or `µs`) and `ms`; a dimensionless metric such as the Landau-Zener χ²ᵣ takes a plain number. The node class also declares the direction, so the tree does not set it: T1 and T2 are better higher, χ²ᵣ is better lower. With higher-is-better, a value at or above `passed` is Passed, at or above `warning` is Warning, and below it Failed; lower-is-better mirrors this. The report shows the unit and the direction next to the threshold. *(Superseded for Landau-Zener 2026-11-27, QHC-1921, by ADR-0012: the metric is the similarity score S, higher-is-better.)*
 - `targets` at the top is the default for every pipeline; a pipeline or a step can narrow it. `all_q` and `all_c` keep working.
-- A flux sweep names the flux `loop` it sweeps (`z` or `x`).
+- A flux sweep names the flux axis it sweeps, `flux_axis` (`z` or `x`).
 - A step names the pulses it plays (`pulses`) when it does not use its experiment's default (ADR-0001).
+- A step runs at the `operating_point` it names, and plays and writes that point's pulses, so one target can run the same experiment at two points (`rabi_reset`, `rabi_sweet_spot`). A step that names none runs at the point its experiment section names. *(Added 2026-11-25, QHC-1936: the nodes had read only the section.)*
 - Parameters resolve in three levels, each overriding the one before: `defaults.<experiment>`, the step's own values, then every `overrides` entry whose `targets` include the target, in file order. `overrides` is a list so that one entry can cover many targets: on 50 qubits where 20 share an override, a per-target mapping would repeat it 20 times. The key replaces today's `overwrites`, which already has this shape.
 - `simultaneous` is not in the format while no experiment supports parallel execution (ADR-0004).
 - A `check` command that validates the file without touching hardware and prints the graph per target comes after the December delivery, on top of ADR-0005.

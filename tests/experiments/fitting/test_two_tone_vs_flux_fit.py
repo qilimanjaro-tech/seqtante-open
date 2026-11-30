@@ -23,9 +23,10 @@ built from ``measurement.platform``. The bus aliases below therefore have
 to exist in the test runcard: ``drive_q1`` resolves to ``QCM-RF1`` at 4.5 GHz
 there.
 
-The per-trace Lorentzian is fitted with ``differential_evolution``, which is
-stochastic, and the fitted IF it reports is snapped to the frequency grid. Both
-put a floor under how tight the tolerances below can be.
+The per-trace Lorentzian is fitted with ``FittingClass.fit_lorentzian``, a
+deterministic bounded least-squares fit whose centre is not snapped to the
+frequency grid. The noise on the data puts a floor under how tight the
+tolerances below can be.
 """
 
 import numpy as np
@@ -61,7 +62,7 @@ def make_two_tone_vs_flux_data(rng: np.random.Generator) -> tuple[np.ndarray, di
     results = as_iq(magnitude, rng, sigma=0.01)
 
     loops = {
-        "flux": loop(fluxes, units="phi_0", bus="flux_q1_z", parameter="Flux"),
+        "flux": loop(fluxes, units="phi_0", bus="flux_z_q1", parameter="Flux"),
         "IF_frequency": loop(frequencies, units="Hz", bus="drive_q1", parameter="IF_frequency"),
     }
     return results, loops
@@ -74,7 +75,6 @@ class TestFluxoniumTwoToneFluxModel(FittingTestCase):
     INIT = {"measurement_id": 1, "target": "q1"}
     EXPECTED = {
         "center": pytest.approx(SWEET_SPOT, abs=CENTER_TOLERANCE),
-        "offset": pytest.approx(-SWEET_SPOT, abs=CENTER_TOLERANCE),
         "r_squared": lambda r_squared: r_squared > 0.99,
     }
 
@@ -88,3 +88,38 @@ class TestFluxoniumTwoToneFluxModel(FittingTestCase):
         """Each row's fitted IF lands on the qubit peak that row was built around."""
         expected = -5.0e6 + CURVATURE * (fitted.fluxes - SWEET_SPOT) ** 2
         np.testing.assert_allclose(fitted.fitted_if, expected, atol=2 * FREQUENCY_STEP)
+
+    @pytest.mark.parametrize("loop", ["z", "x"])
+    def test_save_fitting(self, fit_obj, monkeypatch, loop):
+        """``save_fitting`` records the vertex as ``sweet_spot_flux_<loop>`` and ``fit_r2``, then writes them."""
+        from seqtante_open.outputs import FittedParameter
+
+        fit_obj.fit()
+        recorded: dict = {}
+        monkeypatch.setattr(
+            fit_obj, "add_fitted_parameter", lambda parameter, value: recorded.__setitem__(parameter, value)
+        )
+        monkeypatch.setattr(fit_obj, "save_fitting_to_database", lambda: recorded.__setitem__("saved", True))
+
+        fit_obj.save_fitting(loop)
+
+        assert recorded[FittedParameter(f"sweet_spot_flux_{loop}")] == pytest.approx(SWEET_SPOT, abs=CENTER_TOLERANCE)
+        assert recorded[FittedParameter.FIT_R2] > 0.99
+        assert recorded["saved"] is True
+
+    def test_a_refit_that_finds_nothing_clears_the_previous_sweet_spot(self, fitted, monkeypatch):
+        """A second ``fit()`` that finds no trace must not leave the first fit's vertex readable."""
+        assert fitted.fitted
+        monkeypatch.setattr(fitted, "lorentzian_fit", lambda *_: (np.nan, None, 0.0))
+
+        fitted.fit()
+
+        assert not fitted.fitted
+        assert not fitted.mask.any()
+        with pytest.raises(RuntimeError, match="no fit result"):
+            _ = fitted.center
+
+    def test_save_fitting_refuses_an_unfitted_model(self, fit_obj):
+        """With no sweet spot found there is nothing to store, so it raises instead of writing a stale value."""
+        with pytest.raises(RuntimeError, match="no fit result"):
+            fit_obj.save_fitting("z")
