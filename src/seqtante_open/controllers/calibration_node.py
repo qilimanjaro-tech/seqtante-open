@@ -647,7 +647,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
         applied = False
         for target in live:
             logger.opt(colors=True).info(
-                "Running experiment '<i><fg #8838ff>{name}</></i>' on <r>{target}</>",
+                "Running experiment '<i><fg #8838ff>{name}</></i>' on <r>{target}</r>",
                 name=self.name,
                 target=str(target),
             )
@@ -672,11 +672,18 @@ class CalibrationNode(ABC, Generic[ResultT]):
         self, live: list[Target], failed: list[str], benchmarks: list[BenchmarkResult | UnscoredBenchmark]
     ) -> bool:
         """Place every target's point and measure the whole group in one call (``allowed``/``required``)."""
-        logger.opt(colors=True).info(
-            "Running experiment '<i><fg #8838ff>{name}</></i>' simultaneously on <r>{target}</>",
-            name=self.name,
-            target=[str(target) for target in live],
-        )
+        if len(live) > 1:
+            logger.opt(colors=True).info(
+                "Running experiment '<i><fg #8838ff>{name}</></i>' simultaneously on <r>{target}</r>",
+                name=self.name,
+                target=[str(target) for target in live],
+            )
+        else:
+            logger.opt(colors=True).info(
+                "Running experiment '<i><fg #8838ff>{name}</></i>' on <r>{target}</r>",
+                name=self.name,
+                target=str(live[0]),
+            )
         platform = self.context.platform
         applied = False
         # Reject a flux conflict between targets' points up front -- this is meant to fail loudly (no
