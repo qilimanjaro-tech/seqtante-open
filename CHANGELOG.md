@@ -383,7 +383,7 @@
 
 - Dependencies:
 
-  - qililab is required as `>=0.36.0,<0.37`, replacing the `>=0.35.2,<0.36` of PR #23. 0.36.0 is the first version whose `DatabaseManager.add_fitting` does not require a path, which the fitting saves need (PR #36).
+  - qililab is required as `>=0.36.0,<0.38`, replacing the `>=0.35.2,<0.36` of PR #23. 0.36.0 is the first version whose `DatabaseManager.add_fitting` does not require a path, which the fitting saves need (PR #36). 0.37 is accepted so the release installs next to qililab 0.37.0, as in the EuroQCS delivery environment (PR #60).
   - `qili-qprograms` `>=0.1.0,<0.2.0` is a new requirement, installed from the `qilimanjaro` index. The QPrograms and the calibration-file model come from it.
   - `pydantic>=2.0` is a new requirement.
   - The optional `report` extra installs `reportlab>=4.2.0` and `pillow>=10.0.0`, for the PDF report (ADR-0009).
