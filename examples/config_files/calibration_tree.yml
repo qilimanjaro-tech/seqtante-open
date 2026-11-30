@@ -42,6 +42,11 @@ defaults:
     drive_power: -20  # dBm, for a Rohde & Schwarz drive source; a QCM-RF drive takes drive_gain in [-1, 1]
     relax_duration: 500000
     averages: 2000
+  landau_zener:
+    relax_duration: 500000  # hold at the reset point's flux, ns
+    averages: 2000
+    entry_ramp_duration: 40  # ns; needed when a path does not start at the reset point's flux
+    exit_ramp_duration: 40  # ns; needed when a path does not end at the readout point's flux
 
 pipelines:
   sweet_spot:
@@ -107,4 +112,8 @@ pipelines:
         experiment: landau_zener
         operating_point: reset
         pulses: {readout: readout-reset}
-        thresholds: {passed: 1.5, warning: 3}
+        # The durations T of the z ramp, ns; phi_x, z_start and z_end come from the calibration file's
+        # simulated_points table (ADR-0012).
+        ramp_durations: [5, 10, 20, 40, 80, 160, 320]
+        # The rmse similarity score S, higher is better; illustrative until the scale is agreed (ADR-0012).
+        thresholds: {passed: 0.8, warning: 0.5}
