@@ -2489,7 +2489,7 @@ wheels = [
 
 [[package]]
 name = "qililab"
-version = "0.36.0"
+version = "0.37.0"
 source = { registry = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple" }
 dependencies = [
     { name = "cloudpickle" },
@@ -2520,9 +2520,9 @@ dependencies = [
     { name = "submitit" },
     { name = "xarray" },
 ]
-sdist = { url = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple/qililab/0.36.0/qililab-0.36.0.tar.gz", hash = "sha512:b4a43016558cb17265007e9680357d3d758de0165eb634def6253ae610567ca00d18004608e8ce3eb29ccf81c36273bff324dc5aef9d41114587b5478e967750", size = 5659122, upload-time = "2026-11-09T16:21:21.596Z" }
+sdist = { url = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple/qililab/0.37.0/qililab-0.37.0.tar.gz", hash = "sha512:201b2f820fd3f9d889605bf0d37b33cdab6b15c4521c1c53a372e52399d629892b02e76429550f07c2462b5a6d8971de21b2f25cf2833b75079032dadc9e5db6", size = 5665593, upload-time = "2026-11-19T15:33:54.25Z" }
 wheels = [
-    { url = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple/qililab/0.36.0/qililab-0.36.0-py3-none-any.whl", hash = "sha512:08f15e9cb760424f2f112aa8c42e2d245c9e9435fbc6f7587ad51ee6f673f3c75b877f6dc9947a57442bd767bf56ab29bfd47ac3ed3c424950753a16f1dd54ab", size = 416817, upload-time = "2026-11-09T16:21:20.696Z" },
+    { url = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple/qililab/0.37.0/qililab-0.37.0-py3-none-any.whl", hash = "sha512:fed0492da68813ff6fd7af5fd5826a70785f9cac575fc91b02c639cf5b203ef566fee0accdb6508ebbfc18f628e73314f2abd1766ae7cb470c19a452fb69c796", size = 418121, upload-time = "2026-11-19T15:33:53.412Z" },
 ]
 
 [[package]]
@@ -2874,7 +2874,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "qcodes" },
     { name = "qili-qprograms", specifier = ">=0.1.0,<0.2.0", index = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple" },
-    { name = "qililab", specifier = ">=0.36.0,<0.37", index = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple" },
+    { name = "qililab", specifier = ">=0.36.0,<0.38", index = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple" },
     { name = "reportlab", marker = "extra == 'report'", specifier = ">=4.2.0" },
     { name = "ruamel-yaml", specifier = ">=0.18.10" },
     { name = "scipy", specifier = ">=1.15" },
