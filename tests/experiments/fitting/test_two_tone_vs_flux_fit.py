@@ -23,9 +23,10 @@ built from ``measurement.platform``. The bus aliases below therefore have
 to exist in the test runcard: ``drive_q1`` resolves to ``QCM-RF1`` at 4.5 GHz
 there.
 
-The per-trace Lorentzian is fitted with ``differential_evolution``, which is
-stochastic, and the fitted IF it reports is snapped to the frequency grid. Both
-put a floor under how tight the tolerances below can be.
+The per-trace Lorentzian is fitted with ``FittingClass.fit_lorentzian``, a
+deterministic bounded least-squares fit whose centre is not snapped to the
+frequency grid. The noise on the data puts a floor under how tight the
+tolerances below can be.
 """
 
 import numpy as np

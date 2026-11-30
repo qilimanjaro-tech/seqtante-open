@@ -11,7 +11,7 @@
   - The experiment functions no longer pass `autocalibration` to `StreamArray`, so each measurement is saved in the table of the connected database, following its `database_schema`.
   - `FittingClass` loads measurements with `load_entry_by_id`, so fits work on both schemas, and gained a `platform` cached property that builds the `Platform` from the runcard stored with the measurement. It raises a `ValueError` if the measurement has no platform stored.
 
-  ## **Example**
+  **Example**
   ```yml
   storage:
     root_dir: "/path/to/output/directory"
@@ -30,7 +30,7 @@
   - **Bus aliases** — drive/readout are `<line>_<target>`, flux is axis-first (`flux_z_q14`), following qililab's flux bus naming, so crosstalk calibration and the bus sorter keep working (ADR-0008).
   - **Seeding** — `seed_calibration` assembles a fresh `Calibration` from the experimentalists' manual numbers (operating points, sections and the named pulses). No migration from the old QHC-1608 format.
 
-  ### **Example**
+  **Example**
   ```yml
   operating_points_version: 1
   operating_points:
@@ -55,20 +55,20 @@
 
 - Rewrote the calibration-tree parser for the tree of named steps (ADR-0003), with parameters resolved per target (ADR-0005). `CalibrationParser(calibration_config, platform).parse()` returns a `list[Pipeline]`, each with its `Step`s, and touches neither hardware nor the database.
 
-  - A tree has top-level `targets` and `defaults`, and `pipelines` of uniquely named `steps`. A step names its `experiment` and its `analysis` (the experiment's default when left out). Every other key, `operating_point` and `loop` included, is a parameter resolved per target, and is left for the node to validate. A pipeline can set `after` (a step or a list of steps of other pipelines), `enabled` and its own `targets`.
+  - A tree has top-level `targets` and `defaults`, and `pipelines` of uniquely named `steps`. A step names its `experiment` and its `analysis` (the experiment's default when left out). Every other key, `operating_point` and `flux_axis` included, is a parameter resolved per target, and is left for the node to validate. A pipeline can set `after` (a step or a list of steps of other pipelines), `enabled` and its own `targets`.
   - Parameters resolve per target: `defaults.<experiment>`, then the step's own values, then every `overrides` entry whose `targets` include the target, in file order. An override naming a target the step doesn't run on logs a warning and is ignored for that target.
   - Targets are `QubitTarget` and `CouplerTarget` objects. Every name in the tree is validated, `all_q` and `all_c` expand in place from the runcard's analog settings (an empty list is an error), and repeats are dropped, keeping the first.
   - A malformed tree raises a `TreeParseError` whose message starts with the path, such as `pipelines.lz.steps.rabi_reset.analysis`. It is raised before the run is recorded in the database or the platform connects.
 
-  ## **Example**
+  **Example**
   ```yml
   targets: [q1, q14]
   defaults:
-    two_tone: {freq_sweep: [-5e6, 5e6, 101], averages: 10000}
+    two_tone: {drive_if_sweep: [-5e6, 5e6, 101], averages: 10000}
   pipelines:
     sweet_spot:
       steps:
-        sweet_spot_flux: {experiment: two_tone_vs_flux, analysis: parabola_vertex, operating_point: sweet_spot, loop: z}
+        sweet_spot_flux: {experiment: two_tone_vs_flux, analysis: parabola_vertex, operating_point: sweet_spot, flux_axis: z}
         two_tone_sweet_spot: {experiment: two_tone, operating_point: sweet_spot}
     lz:
       after: sweet_spot_flux
@@ -80,7 +80,7 @@
           operating_point: reset
           overrides:
             - targets: [q14]
-              amplitude_sweep: [0.02, 0.5, 25]
+              drive_amplitude_sweep: [0.02, 0.5, 25]
   ```
   ([PR #28](https://github.com/qilimanjaro-tech/seqtante-open/pull/28))
 
@@ -91,7 +91,7 @@
   - Time thresholds take `ns`, `us` (or `µs`) and `ms`. A dimensionless benchmark such as Landau-Zener takes a plain number.
   - These raise a `TreeParseError`: `thresholds` on an experiment that is not a benchmark, a missing or extra key, a missing or unknown unit, a unit on a dimensionless benchmark, a negative or non-finite value, `passed` equal to `warning`, and `passed` and `warning` in the wrong order for the benchmark's direction.
 
-  ## **Example**
+  **Example**
   ```yml
   defaults:
     t1: {thresholds: {passed: 50 us, warning: 20 us}}
@@ -107,19 +107,19 @@
   ```
   ([PR #29](https://github.com/qilimanjaro-tech/seqtante-open/pull/29))
 
-- Added the `CalibrationNode` base and the experiment registry (ADR-0004). This is the first slice of the node base (task 5); the operating-point helper, the restore context manager and the three-phase lifecycle follow in later PRs, and the graph build that drives the nodes is QHC-1800.
+- Added the `CalibrationNode` base and the experiment registry (ADR-0004).
 
-  - **`NODE_REGISTRY`** replaces `experiment_functions_dict` as the one registry of experiments. A `CalibrationNode` subclass registers itself through `__init_subclass__` from its `experiment` name, declaring the analyses it supports and, for a benchmark, how it reports its value (unit and direction). The parser reads the registry to validate a step's `experiment` and `analysis` and to convert its thresholds to the benchmark's unit (ADR-0002). The four experiments still written as functions, and those with no implementation yet, stay as declarations the registry seeds, so a tree that names them still parses while they are ported (ADR-0007). The old `experiment_specs` module is removed; the parser imports the registry directly.
-  - **`CalibrationNode`** is the base every experiment subclasses. It carries the class-level declarations (`experiment`, `analyses`, `applies_operating_point`, `parallel`, `benchmark`) and the graph contract (`idx`, `name`, `run`); the mid-level spines set no `experiment` and are not registered. `run` is a concrete stub on the base that raises until the three-phase lifecycle lands (task 5c).
+  - **`NODE_REGISTRY`** is the registry of experiments. `experiment_functions_dict` keeps only the experiments still written as functions (`single_tone`, `offset_calibration`), which run through `LegacyNode` (ADR-0007). A `CalibrationNode` subclass registers itself through `__init_subclass__` from its `experiment` name, declaring the analyses it supports and, for a benchmark, how it reports its value (unit and direction). The parser reads the registry to validate a step's `experiment` and `analysis` and to convert its thresholds to the benchmark's unit (ADR-0002). The four experiments still written as functions, and those with no implementation yet, stay as declarations the registry seeds, so a tree that names them still parses while they are ported (ADR-0007). The old `experiment_specs` module is removed; the parser imports the registry directly.
+  - **`CalibrationNode`** is the base every experiment subclasses. It carries the class-level declarations (`experiment`, `analyses`, `applies_operating_point`, `parallel`, `benchmark`) and the graph contract (`idx`, `name`, `run`); the mid-level spines set no `experiment` and are not registered.
   - **`RunContext`** carries the platform, the runcard path and the one `Calibration` a run reads, so a run deserialises the calibration once and hands the same object to every node (ADR-0001).
   ([PR #32](https://github.com/qilimanjaro-tech/seqtante-open/pull/32))
 
-- Added the run helpers the node lifecycle builds on (ADR-0001, ADR-0006): the operating-point helper, the parameter-restore context manager, and the one crosstalk swap point. The second slice of the node base (task 5); the three-phase lifecycle that drives these follows in the next PR.
+- Added the run helpers the node lifecycle builds on (ADR-0001, ADR-0006): the operating-point helper, the parameter-restore context manager, and the one crosstalk swap point.
 
   - **`restoring_parameters`** is the context manager a node sets platform parameters through: it records each parameter's value before the first set and puts it back in its `finally`, even when the body raises. QProgram resets only what it sets itself, so this undoes a node's own `set_parameter` calls for every node, rather than a hand-written `finally` per experiment.
-  - **`apply_operating_point`** places a target and the neighbours its point parks at their stored fluxes (ADR-0011), through the restore handle so the run undoes them. `operating_point_for` resolves a target's section to its operating point (ADR-0001).
+  - **`apply_operating_point`** places a target and the neighbours its point parks at their stored fluxes (ADR-0011), through the restore handle so the run undoes them. `operating_point_for` resolves a target's operating point by name (ADR-0001).
   - **`crosstalk_session`** is the single place a run touches qililab's crosstalk API — install the matrix, zero flux at the start, zero bias at the end, and write a measured flux offset — so the crosstalk refactor (QHC-1735) changes one file, not every node.
-  - **`park_lo_outside_sweep`** is scaffolded with its contract; the exact LO shift is pinned when it is wired into the sweep nodes (task 5c).
+  - **`park_lo_outside_sweep`** is scaffolded with its contract and raises; no node calls it yet.
   ([PR #33](https://github.com/qilimanjaro-tech/seqtante-open/pull/33))
 
 - Added the three-phase node lifecycle, benchmark verdicts and the two mid-level spines (ADR-0006, ADR-0002, ADR-0004). The final slice of the node base (task 5): every experiment now subclasses `CalibrationNode` and implements three phases that `run` drives.
@@ -150,12 +150,12 @@
   - **parameters_to_save** : `list[str]`, optional.
     Fitted parameters to save, out of the `FittedParameter` values. If it is not set, all of them are saved.
 
-  - `FittedParameter` is a `StrEnum` with the fitted parameter names agreed in QHC-1497 (`t1`, `t2`, `t2_echo`, `readout_fidelity`, `gate_fidelity_1q`, `gate_fidelity_2q`, `drive_if`, `drive_lo`, `readout_if`, `readout_lo`, `rabi_amplitude`, `drag_coefficient`, `cz_amplitude`, `flux_offset`, `sweet_spot_flux_offset_z`, `sweet_spot_flux_offset_x`, `thermal_population`, `fit_r2`, `fit_redchi`).
+  - `FittedParameter` is a `StrEnum` with the fitted parameter names agreed in QHC-1497 (`t1`, `t2`, `t2_echo`, `readout_fidelity`, `gate_fidelity_1q`, `gate_fidelity_2q`, `drive_if`, `drive_lo`, `readout_if`, `readout_lo`, `rabi_amplitude`, `drag_coefficient`, `cz_amplitude`, `flux_offset`, `sweet_spot_flux_z`, `sweet_spot_flux_x`, `thermal_population`, `fit_r2`, `score_s`, `rmse`, `fit_redchi`; the sweet-spot and Landau-Zener keys come from PRs #50 and #57).
   - `FittingClass.add_fitted_parameter(parameter, value)` collects a `FittedParameter`, rounded to 6 decimals. `save_fitting_to_database()` writes the collected parameters and `save_fitting_path_to_database(filepath)` writes the plot path. `save_plot(fig, title, save_to_db=True)` calls the latter once the plot is written to a file.
   - The parameters and the path are written in separate calls, and neither overwrites the other, on both the `autocal` and `measurements` schemas. This needs qililab >= 0.36.0, where `DatabaseManager.add_fitting` no longer requires a path.
   - Before `output_controller.reset()`, which a calibration run calls, `save_to_database` is unset: a `FittingClass` used on its own writes nothing. `output_controller.fitting_saving_enabled`, which both save methods check, raises a warning the first time that happens.
 
-  ## **Example**
+  **Example**
   ```yml
   storage:
     root_dir: "/path/to/output/directory"
@@ -326,12 +326,12 @@
   - The `autocalibration` parameter is removed from `single_tone__frequency_vs_flux`, `single_tone__frequency_sweep`, `two_tone_frequency` and `two_tone__frequency_vs_flux`. qililab deprecated the flag; the schema of the `db_manager` decides the table instead.
   ([PR #23](https://github.com/qilimanjaro-tech/seqtante-open/pull/23))
 
-- The `node_types` / `pipelines` tree format is gone, and trees written in it no longer load. This lands on the delivery branch, where nothing is deployed, and the run is wired back up by later tasks.
+- The `node_types` / `pipelines` tree format is gone, and trees written in it no longer load.
 
   - `overwrites` is replaced by `overrides`, with the same list shape. `simultaneous` is removed, since no fluxonium experiment runs in parallel.
   - Experiment variants written as `<experiment>-<suffix>` are replaced by named steps.
-  - The parser no longer builds `CalibrationNode`s, so a run parses the tree but measures nothing until the graph is built from the pipelines (QHC-1800).
-  - The parser no longer computes `data_folder` or passes the top-level `calibration_path` to each experiment, and `data_folder` cannot be set from the tree. The legacy nodes read both, so they fail until the node base provides them.
+  - The parser no longer builds `CalibrationNode`s; the graph builds them from the pipelines (PR #35).
+  - The parser no longer computes `data_folder` or passes the top-level `calibration_path` to each experiment, and `data_folder` cannot be set from the tree. The graph sets each step's `data_folder` (PR #46). `single_tone` and `offset_calibration`, the experiments still run through `LegacyNode`, read `calibration_path` from their step, so a tree that runs them sets it there.
   ([PR #28](https://github.com/qilimanjaro-tech/seqtante-open/pull/28))
 
 - Removed the file summary of calibrated parameters, replaced by saving the fitting results to the database.

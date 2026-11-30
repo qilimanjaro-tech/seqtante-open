@@ -118,9 +118,10 @@ Optional:
 - **`WAIVED`** `{"method": "why it needs no test"}`. The reason is the point; a
   waiver naming a method the class does not define is rejected at import.
 - **`SEED`** for a `DATA` builder, and for the global numpy RNG, which is seeded
-  with it just before `fit()`. The Lorentzian fits run `differential_evolution`
-  and draw their population from that RNG, so an unseeded fit answers differently
-  depending on what ran before it. Defaults to 0.
+  with it just before `fit()`, so a fit that draws from that RNG gives the same
+  answer whatever ran before it. No fit draws from it today: the Lorentzian fit
+  that ran `differential_evolution` became a deterministic least-squares fit in
+  PR #54. Defaults to 0.
 
 ## How the harness fakes a measurement
 
