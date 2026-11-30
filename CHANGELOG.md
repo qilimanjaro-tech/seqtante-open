@@ -1,4 +1,4 @@
-# seqtante_open 0.2.0
+# seqtante_open 0.2.0 (2026-11-30)
 
 ## Features
 
@@ -340,6 +340,13 @@
   - Removed `CalibrationData`, `CalibrationDataConf`, `Outputs.store_parameter` and the `Outputs.calibration_data` property. `CalibrationParameter` is replaced by `FittedParameter`, whose fidelity keys are `gate_fidelity_1q` and `gate_fidelity_2q` instead of `1q_gate_fidelity` and `2q_gate_fidelity`.
   ([PR #36](https://github.com/qilimanjaro-tech/seqtante-open/pull/36))
 
+- Renamed and removed step keys are not rejected. The tree parser does not check a step's keys against the ones its node reads (ADR-0005 adds that with the Pydantic settings), so a key no node reads is ignored without a warning.
+
+  - A renamed key whose new name has no default fails the step, since the new key is missing: `amplitude_sweep` (rabi, now `drive_amplitude_sweep`), `idle_sweep` and `elapsed_sweep` (t1 and t2, now `idle_duration_sweep`), `sweep_start` / `sweep_stop` / `sweep_step` (two_tone, now `drive_if_sweep`) and `loop` (two_tone_vs_flux, now `flux_axis`).
+  - A renamed key whose new name has a default is ignored, and the step runs with the default: `ringup_time` (landau_zener, `readout_ringup_time` 0), `sweep_start` / `sweep_stop` / `sweep_step` (reset_point_search, `drive_if_sweep` `[-10e6, 10e6, 51]`) and `flux_settle_s` (reset_point_search, `flux_settle_duration` 5 s).
+  - `overwrites` and `simultaneous` written on a step are ignored the same way.
+  ([PR #59](https://github.com/qilimanjaro-tech/seqtante-open/pull/59))
+
 
 ## Misc
 
@@ -373,6 +380,14 @@
 
 - Refreshed `uv.lock` to clear the Dependabot security alerts on the delivery branch (QHC-1920): Pillow 12.3.0 → 13.0.0, certifi 2026.7.22 → 2026.10.23, and the other flagged transitive packages (urllib3, tornado, werkzeug, virtualenv, filelock, setuptools, msgpack, soupsieve, autobahn, opentelemetry-api). Raised `requires-python` to `>=3.11.5` so soupsieve resolves to the patched 4.1.1 on every supported interpreter (the fixed `>=4.0.0` line does not support Python 3.11.0–3.11.4); CI already tests 3.11/3.12/3.13.
   ([PR #47](https://github.com/qilimanjaro-tech/seqtante-open/pull/47))
+
+- Dependencies:
+
+  - qililab is required as `>=0.36.0,<0.37`, replacing the `>=0.35.2,<0.36` of PR #23. 0.36.0 is the first version whose `DatabaseManager.add_fitting` does not require a path, which the fitting saves need (PR #36).
+  - `qili-qprograms` `>=0.1.0,<0.2.0` is a new requirement, installed from the `qilimanjaro` index. The QPrograms and the calibration-file model come from it.
+  - `pydantic>=2.0` is a new requirement.
+  - The optional `report` extra installs `reportlab>=4.2.0` and `pillow>=10.0.0`, for the PDF report (ADR-0009).
+  ([PR #59](https://github.com/qilimanjaro-tech/seqtante-open/pull/59))
 
 
 # seqtante_open 0.1.0 (2026-08-26)

@@ -2475,16 +2475,16 @@ wheels = [
 
 [[package]]
 name = "qili-qprograms"
-version = "0.0.2.dev15+g43e7206"
+version = "0.1.0"
 source = { registry = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple/qili-qprograms/0.0.2.dev15+g43e7206/qili_qprograms-0.0.2.dev15+g43e7206.tar.gz", hash = "sha512:16c3af860f2594d2ec9cd0ef3b938c99e42b78e2dcf58e52f5af72d8e67d55548e8bdf5e3f68dcdc770346c406697a2b835b18ab8d6a1b95cc98973ab14b52ec", size = 238214, upload-time = "2026-11-25T11:47:17.972Z" }
+sdist = { url = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple/qili-qprograms/0.1.0/qili_qprograms-0.1.0.tar.gz", hash = "sha512:47dcd16a9fff5c18ff790ce677ee25dc832f860c1c8b3bf119d682f0e92923e93fb97aa0801ca30c177ee42411ceccf2987172b51f41e7fc53c57780a426bd83", size = 239921, upload-time = "2026-11-27T15:05:40.898Z" }
 wheels = [
-    { url = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple/qili-qprograms/0.0.2.dev15+g43e7206/qili_qprograms-0.0.2.dev15+g43e7206-py3-none-any.whl", hash = "sha512:0ea219fdc01e2b2a2136257b1df93f9aa00d6bdac901c4fa8b6875558ef37dd9e6fd39df17c051c7754b0cc129fd7d069f53bdbdcc534bea31d4f3e4a495e4d6", size = 56593, upload-time = "2026-11-25T11:47:17.47Z" },
+    { url = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple/qili-qprograms/0.1.0/qili_qprograms-0.1.0-py3-none-any.whl", hash = "sha512:e74d58dda13082fdf2853f28d9bbc070a0f8aef19a5f1f2cc95369dc60a15f73ca9a29714ae883d614954343817477b70dd36b222ae96f4a090b34c4318847a9", size = 56441, upload-time = "2026-11-27T15:05:40.318Z" },
 ]
 
 [[package]]
@@ -2873,7 +2873,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "qcodes" },
-    { name = "qili-qprograms", index = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple" },
+    { name = "qili-qprograms", specifier = ">=0.1.0,<0.2.0", index = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple" },
     { name = "qililab", specifier = ">=0.36.0,<0.37", index = "https://qilimanjaro-723412851021.d.codeartifact.eu-west-1.amazonaws.com/pypi/qilimanjaro/simple" },
     { name = "reportlab", marker = "extra == 'report'", specifier = ">=4.2.0" },
     { name = "ruamel-yaml", specifier = ">=0.18.10" },
