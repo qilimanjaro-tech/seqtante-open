@@ -616,8 +616,10 @@ class CalibrationNode(ABC, Generic[ResultT]):
         self.analysis_plots = {}
         live = [target for target in self.targets if str(target) not in dead_targets]
         if not live:
+            logger.opt(colors=True).info("No valid targets for node: <i><fg #8838ff>{name}</></i>", name=self.name)
             return []
 
+        logger.opt(colors=True).info("Running node: <i><fg #8838ff>{name}</></i>", name=self.name)
         failed: list[str] = []
         benchmarks: list[BenchmarkResult | UnscoredBenchmark] = []
         platform = self.context.platform
@@ -644,6 +646,11 @@ class CalibrationNode(ABC, Generic[ResultT]):
         platform = self.context.platform
         applied = False
         for target in live:
+            logger.opt(colors=True).info(
+                "Running experiment '<i><fg #8838ff>{name}</></i>' on <r>{target}</>",
+                name=self.name,
+                target=str(target),
+            )
             try:
                 with restoring_parameters(platform) as restore:
                     self._restore = restore
@@ -653,7 +660,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
                     # analyze/apply run inside the restore scope, so anything a phase sets is undone.
                     applied = self._collect(target, measurements, failed, benchmarks) or applied
             except Exception:  # ruff: ignore[blind-except] -- a placement/measurement/restore failure fails this target
-                logger.opt(exception=True).warning(
+                logger.opt(exception=True, colors=True).warning(
                     "Node <i>{node}</i>: target <r>{target}</r> failed", node=self.name, target=str(target)
                 )
                 failed.append(str(target))
@@ -665,6 +672,11 @@ class CalibrationNode(ABC, Generic[ResultT]):
         self, live: list[Target], failed: list[str], benchmarks: list[BenchmarkResult | UnscoredBenchmark]
     ) -> bool:
         """Place every target's point and measure the whole group in one call (``allowed``/``required``)."""
+        logger.opt(colors=True).info(
+            "Running experiment '<i><fg #8838ff>{name}</></i>' simultaneously on <r>{target}</>",
+            name=self.name,
+            target=[str(target) for target in live],
+        )
         platform = self.context.platform
         applied = False
         # Reject a flux conflict between targets' points up front -- this is meant to fail loudly (no
@@ -680,7 +692,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
                     try:
                         measurements = self.execute_node(group)
                     except Exception:  # ruff: ignore[blind-except] -- a group-wide measurement failure fails the group
-                        logger.opt(exception=True).warning(
+                        logger.opt(exception=True, colors=True).warning(
                             "Node <i>{node}</i>: group measurement failed", node=self.name
                         )
                         failed.extend(str(target) for target in group)
@@ -689,7 +701,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
                         try:
                             target_measurements = measurements[target]
                         except KeyError:
-                            logger.opt(exception=True).warning(
+                            logger.opt(exception=True, colors=True).warning(
                                 "Node <i>{node}</i>: no measurement for <r>{target}</r>",
                                 node=self.name,
                                 target=str(target),
@@ -698,7 +710,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
                             continue
                         applied = self._collect(target, target_measurements, failed, benchmarks) or applied
         except Exception:  # ruff: ignore[blind-except] -- a restore-on-exit failure must not abort the graph (parity with forbidden mode)
-            logger.opt(exception=True).warning(
+            logger.opt(exception=True, colors=True).warning(
                 "Node <i>{node}</i>: restoring parameters failed after the group ran", node=self.name
             )
         finally:
@@ -717,7 +729,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
                 self._place_operating_point(target)
                 placed.append(target)
             except Exception:  # ruff: ignore[blind-except] -- a target with no placeable point drops from the group
-                logger.opt(exception=True).warning(
+                logger.opt(exception=True, colors=True).warning(
                     "Node <i>{node}</i>: placing <r>{target}</r>'s operating point failed",
                     node=self.name,
                     target=str(target),
@@ -757,7 +769,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
         try:
             result = self.analyze(target, measurements)
         except Exception:  # ruff: ignore[blind-except] -- a failed analysis fails only this target
-            logger.opt(exception=True).warning(
+            logger.opt(exception=True, colors=True).warning(
                 "Node <i>{node}</i>: analysing <r>{target}</r> failed", node=self.name, target=str(target)
             )
             failed.append(str(target))
@@ -771,7 +783,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
             self._file = file_before
             if offsets_before is not None and self._crosstalk is not None:
                 self._crosstalk.restore_offsets(offsets_before)
-            logger.opt(exception=True).warning(
+            logger.opt(exception=True, colors=True).warning(
                 "Node <i>{node}</i>: applying <r>{target}</r> failed; rolled back", node=self.name, target=str(target)
             )
             failed.append(str(target))
@@ -785,7 +797,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
             try:
                 scored = self._score(target, result)
             except Exception:  # ruff: ignore[blind-except] -- a bad benchmark value fails only this target (D17)
-                logger.opt(exception=True).warning(
+                logger.opt(exception=True, colors=True).warning(
                     "Node <i>{node}</i>: scoring <r>{target}</r> failed", node=self.name, target=str(target)
                 )
                 failed.append(str(target))
@@ -806,7 +818,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
         thresholds = self._thresholds_for(target)
         if result.value is None or thresholds is None:
             missing = "measured value" if result.value is None else "thresholds"
-            logger.warning(
+            logger.opt(colors=True).warning(
                 "Node <i>{node}</i>: <r>{target}</r> has no {missing}; benchmark left unscored",
                 node=self.name,
                 target=str(target),
