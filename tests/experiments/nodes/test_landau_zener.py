@@ -120,7 +120,7 @@ class FakeLandauZenerFit:
         return None
 
 
-def _point(flux: tuple[float, float], levels_pulse: str = READOUT_PULSE) -> OperatingPoint:
+def _point(flux: tuple[float, float], levels_pulse: str = READOUT_PULSE, level_1: float = LEVEL_1) -> OperatingPoint:
     return OperatingPoint(
         flux=Flux(z=flux[0], x=flux[1]),
         drive=DriveFreqs(lo=2.9e9, if_=-0.1e9),
@@ -131,14 +131,16 @@ def _point(flux: tuple[float, float], levels_pulse: str = READOUT_PULSE) -> Oper
             levels=ReadoutLevels(
                 pulse=levels_pulse,
                 level_0=Measured(nominal=LEVEL_0, std=0.0),
-                level_1=Measured(nominal=LEVEL_1, std=0.0),
+                level_1=Measured(nominal=level_1, std=0.0),
             ),
         ),
     )
 
 
 def _calibration(
-    readout_levels_pulse: str = READOUT_PULSE, simulated_points: list | None = SIMULATED_POINTS
+    readout_levels_pulse: str = READOUT_PULSE,
+    simulated_points: list | None = SIMULATED_POINTS,
+    level_1: float = LEVEL_1,
 ) -> Calibration:
     calibration = Calibration()
     # The run needs a DC crosstalk matrix to set the slow flux (separate from the AC one on the fast lines).
@@ -154,7 +156,7 @@ def _calibration(
             operating_points_version=1,
             operating_points={
                 "q1": {
-                    "reset": _point(IDLE, readout_levels_pulse),
+                    "reset": _point(IDLE, readout_levels_pulse, level_1),
                     "sweet_spot": _point(SWEET_SPOT, "readout-sweet_spot"),
                 },
             },
@@ -377,6 +379,18 @@ def test_refuses_readout_levels_taken_with_a_different_pulse_before_measuring(bu
     assert FakeStreamArray.last is None
     assert FakeLandauZenerFit.last == {}
     assert node.benchmark_results == ()
+
+
+def test_refuses_equal_readout_levels_before_measuring(builds):
+    """Equal |0> and |1> levels leave nothing to normalise by, so the target fails before the sweep."""
+    platform = LandauZenerPlatform()
+    node = _make(_calibration(level_1=LEVEL_0), platform)
+
+    failed = node.run({})
+
+    assert failed == ["q1"]
+    assert platform.executions == 0
+    assert FakeStreamArray.last is None
 
 
 def test_a_step_naming_another_point_idles_reads_out_and_normalises_there(builds):

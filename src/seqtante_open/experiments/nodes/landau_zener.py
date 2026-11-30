@@ -286,8 +286,8 @@ class LandauZenerNode(FixedFluxNode[None]):
         """The operating point's |0>/|1> readout levels, checked to be taken with the pulse the QProgram plays.
 
         Raises:
-            ValueError: if the operating point stores no readout levels, or stores them for another
-                readout pulse (ADR-0001, D8).
+            ValueError: if the operating point stores no readout levels, stores them for another readout
+                pulse (ADR-0001, D8), or stores equal levels, which cannot normalise the signal.
         """
         point_name = self._operating_point_name(target)
         # The pulse generalized_linear_ramps plays at its readout point, the step's operating point.
@@ -299,6 +299,11 @@ class LandauZenerNode(FixedFluxNode[None]):
             raise ValueError(
                 f"{target}: the readout levels at operating point '{point_name}' were taken with pulse "
                 f"'{levels.pulse}', but the QProgram plays '{readout_pulse}'; refusing to use them"
+            )
+        if levels.level_0.nominal == levels.level_1.nominal:
+            raise ValueError(
+                f"{target}: the readout levels at operating point '{point_name}' are equal "
+                f"({levels.level_0.nominal}), so they cannot normalise the signal"
             )
         return levels
 
