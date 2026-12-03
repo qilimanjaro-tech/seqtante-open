@@ -45,6 +45,13 @@ report = [
     "reportlab>=4.2.0",
     "pillow>=10.0.0",
 ]
+# Plotly in Jupyter (QHC-1961). plotly needs nbformat for `fig.show()` (`save_plot` without a path,
+# and qililab's plots in the same kernel) and, from plotly 6, anywidget for `go.FigureWidget()`.
+# seqtante-open never imports them, and a calibration run outside a notebook never needs them.
+notebook = [
+    "nbformat>=4.2.0",
+    "anywidget>=0.11.0",
+]
 
 [dependency-groups]
 dev = [

@@ -64,6 +64,12 @@ The PDF report at the end of a run (ADR-0009) needs the `report` extra. Without 
 uv pip install "seqtante-open[report]==0.2.0"
 ```
 
+To see plots in a Jupyter notebook, also install the `notebook` extra in the kernel's environment. Plotly needs it to show figures there, for example a fit plot with no output folder, or qililab's plots in the same kernel. Without it, `fig.show()` fails with `Mime type rendering requires nbformat>=4.2.0`. The operator environment installs both extras:
+
+```bash
+uv pip install "seqtante-open[report,notebook]==0.2.1"
+```
+
 Every merge to `main` that passes Tests and Code Quality also publishes a development version, for example `0.1.3.dev2`, where `2` is the number of merges since the last release. Installers skip development versions unless you ask for one, so pin the exact version you need in the same way. `import seqtante_open; seqtante_open.__version__` shows the version installed. Quote it in bug reports and calibration records.
 
 For development, clone the repository and sync the environment with [uv](https://docs.astral.sh/uv/):
