@@ -68,6 +68,10 @@ _Avoid_: SS, flux sweet spot, symmetry point
 The operating point at which the qubit frequency equals a fixed target frequency, where the qubit is read out and to which it returns between and after experiments.
 _Avoid_: Idle point, park point, home, RO point
 
+**Readout point**:
+The operating point a Landau-Zener step reads out at. The experimentalists choose it per chip and qubit, past `z_end` of the simulated ramp, so the exit ramp does not cross the anticrossing back. It defaults to the step's operating point. Every other step reads out at its operating point.
+_Avoid_: RO point
+
 **Pulse**:
 A named waveform played on one bus of a target, such as a readout pulse or a pi pulse, stored once in the calibration file and chosen by name wherever it is played.
 _Avoid_: Default pulse, pulse settings

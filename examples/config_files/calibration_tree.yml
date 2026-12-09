@@ -108,10 +108,20 @@ pipelines:
         overrides:
           - targets: [q14]
             drive_amplitude_sweep: [0.02, 0.5, 25]
+      # The readout levels at the point the lz step reads out at.
+      rabi_lz_readout:
+        experiment: rabi
+        analysis: readout_levels
+        operating_point: lz_readout
+        pulses: {drive: pi-lz_readout, readout: readout-lz_readout}
       lz:
         experiment: landau_zener
         operating_point: reset
-        pulses: {readout: readout-reset}
+        # Where to read out is the experimentalists' choice per chip (QHC-1999). Past z_end of every
+        # simulated_points row, the exit ramp does not cross the anticrossing back. A readout point on the
+        # reset side needs an exit ramp made adiabatic where it crosses, and return_crossing: adiabatic.
+        readout_point: lz_readout
+        pulses: {readout: readout-lz_readout}
         # The durations T of the z ramp, ns; phi_x, z_start and z_end come from the calibration file's
         # simulated_points table (ADR-0012).
         ramp_durations: [5, 10, 20, 40, 80, 160, 320]

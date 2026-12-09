@@ -18,7 +18,7 @@ P_LZ(T) = exp(−π² Δ² T / Δε)
 ```
 
 - **Δ** is the minimum gap and **Δε** the detuning span of the ramp, both in GHz.
-- **T** is the duration of the ramp from `z_start` to `z_end`, in ns. The entry and exit ramps are not part of T.
+- **T** is the duration of the ramp from `z_start` to `z_end`, in ns. The entry and exit ramps are not part of T, and neither may cross the anticrossing (see The readout point). *(Added 2026-12-09, QHC-1999.)*
 - There is no closed form for Δ as a function of φx. Δ and Δε are therefore precomputed offline for a few φx values, and seqtante-open evaluates the formula at the φx values and durations it measured. No simulation file, no QiliSDK and no Hamiltonian diagonalisation in seqtante-open.
 
 ### The simulated points
@@ -56,9 +56,21 @@ Each row is one φx: where the ramp runs and the two numbers the formula needs. 
 - φx and T are swept as software loops: one QProgram per (φx, T), since generalized_linear_ramps plays one path per QProgram. φx is the outer loop of the measurement and T the inner one, so the saved data is one φx × T surface.
 - A target whose calibration file has no table cannot be swept, so the step fails for that target and the rest of its pipeline is skipped (ADR-0003). The report says why.
 
+## The readout point
+
+*(Added 2026-12-09, QHC-1999.)*
+
+The theory curve is for a single passage. Each row's ramp runs from `z_start` to `z_end` across the anticrossing, so the reset and readout points have to be on the right sides of it:
+
+- **The reset point is at or before `z_start`**, so the entry ramp does not cross the anticrossing before T is timed. Otherwise the target fails the step.
+- **The readout point is at or past `z_end`**, so the exit ramp does not cross it back. Before `z_end`, the exit ramp is a second passage with probability P₂, and the node measures `P' = P_LZ(1 − P₂) + (1 − P_LZ)·P₂` plus an interference term. Its phase depends on the path and on flux drift, so the closed form cannot predict it. The Europa runs (85012, 85018, 85032, 85046) read out at the reset point and showed this: a curve that rises with T where the return was diabatic, and a plateau with a moving dip where both passages were about 50/50.
+- **The experimentalists choose the readout point per chip and qubit**, because which side has a usable readout depends on the chip. It is the step's `readout_point`, else the section's `readout_point` when the step runs at the section's operating point, else the step's operating point. It brings its own readout pulse, LO, attenuation and |0⟩/|1⟩ levels, so a Rabi step at that point comes earlier in the pipeline. The idle point stays the step's operating point.
+- **A readout point before `z_end` is refused unless the step sets `return_crossing: adiabatic`**, the experimentalists' statement that they made the exit ramp's crossing adiabatic, for example with `exit_ramp_move_first: x` and an `exit_ramp_duration` long enough that z crosses slowly at a large gap. The run logs it. A residual P₂ shifts P' by `P₂·(1 − 2P_LZ)` and lowers S.
+- The check uses each row's own [`z_start`, `z_end`], not z = 0.5. It assumes the anticrossing stays inside that interval as x moves, which depends on the flux convention (Open questions).
+
 ## Normalisation
 
-The measured signal is rotated (`rotate_iq`) and normalised with the |0⟩ and |1⟩ readout levels that the Rabi step at the reset point wrote (ADR-0001):
+The measured signal is rotated (`rotate_iq`) and normalised with the |0⟩ and |1⟩ readout levels that the Rabi step at the readout point wrote (ADR-0001). *(The reset point until 2026-12-09, QHC-1999.)*
 
 ```
 P' = (V − level_0) / (level_1 − level_0)
@@ -67,7 +79,7 @@ P' = (V − level_0) / (level_1 − level_0)
 `P'` is compared against the bare `P_LZ`, with no thermal floor.
 
 - Readout levels are thermal mixtures: `level_0 = V0 + p·ΔV`, `level_1 = V0 + (1 − p)·ΔV`, with p the thermal excited population. At the end of the ramp the excited population is `q = p + (1 − 2p)·P_LZ`, so `P' = (q − p)/(1 − 2p) = P_LZ` exactly. The thermal population cancels, and the theory curve needs no temperature.
-- If the thermal population during LZ (p_L) differs from the one during Rabi (p_R), then `P' = P_LZ + δ(1 − 2P_LZ)/(1 − 2p_R)`, with δ = p_L − p_R. This is an offset and contrast error. It lowers S. The gap ratio (below) is not affected.
+- If the thermal population during LZ (p_L) differs from the one during Rabi (p_R), for example because the reset point and the readout point thermalise differently, then `P' = P_LZ + δ(1 − 2P_LZ)/(1 − 2p_R)`, with δ = p_L − p_R. This is an offset and contrast error. It lowers S. The gap ratio (below) is not affected.
 - We have no single-shot readout, no quantum-jump measurement and no temperature, and the LZ ramps themselves heat the fridge. We accept this risk until a single-shot readout calibration gives thresholds.
 
 ## The score
@@ -114,6 +126,8 @@ The three variants differ in D or in D_ref:
 - **The full unitary simulation in seqtante-open**: rejected. It needs QiliSDK and cirqed, which seqtante-open does not depend on.
 - **One S per φx, averaged**: rejected. It needs one D_ref per φx, and a φx that agrees badly weighs less than in the pooled S (see The score).
 - **The table in the calibration tree**: rejected. It is per qubit and not edited by operators.
+- **Modelling the double passage in the theory curve** (QHC-1999): rejected. The interference phase between the passages depends on the path and on flux drift, and the closed form cannot predict it from Δ and Δε.
+- **seqtante-open picking the readout side** (QHC-1999): rejected. Which side has a usable readout depends on the chip, so the experimentalists choose it.
 - **A thermal floor in the theory curve** (as in Theory's notebook): rejected. It applies to the raw excited population. On readout-level-normalised data the thermal population cancels (see Normalisation).
 
 ## Consequences
