@@ -543,3 +543,18 @@ def test_the_side_of_a_ramp_a_z_flux_is_on(z, before_start, past_end, descending
 
     assert lz_module._before_start(z, point) is before_start
     assert lz_module._past_end(z, point) is past_end
+
+
+@pytest.mark.parametrize("key", ["reset_point", "readout_point"])
+def test_an_unknown_reset_or_readout_point_is_refused_as_an_unknown_operating_point_is(builds, key):
+    node = _make(_calibration(), LandauZenerPlatform(), **{key: "nowhere"})
+
+    with pytest.raises(ValueError, match=rf"step 'lz': q1 {key} 'nowhere' is not one of its operating points"):
+        node.execute_node([Q1])
+
+
+def test_an_unknown_readout_point_in_the_section_is_refused(builds):
+    node = _make(_calibration(section_readout_point="nowhere"), LandauZenerPlatform(), readout_point=None)
+
+    with pytest.raises(ValueError, match="readout_point 'nowhere' is not one of its operating points"):
+        node.execute_node([Q1])

@@ -31,9 +31,9 @@ curve with :class:`~seqtante_open.experiments.fitting.landau_zener_fit.LandauZen
 
 Where the inputs come from:
 
-- The calibration file: the idle point is the step's operating point. The readout point gives the readout
-  pulse (``readout-<readout_point>``), its weights, IF, LO and attenuation, and the |0>/|1> readout levels.
-  The experimentalists choose it per chip and qubit (QHC-1999): the step's ``readout_point``, else the
+- The calibration file: the slow flux lines are biased to the step's operating point. The readout point
+  gives the readout pulse (``readout-<readout_point>``), its weights, IF, LO and attenuation, and the
+  |0>/|1> readout levels. The experimentalists choose it per chip and qubit (QHC-1999): the step's ``readout_point``, else the
   section's ``readout_point`` when the step runs at the section's operating point, else the step's
   operating point. The reset point is the operating point the step's ``reset_point`` names (the step's own
   by default). The simulated points are the ``simulated_points`` table of the target's ``landau_zener``
@@ -174,16 +174,15 @@ class LandauZenerNode(FixedFluxNode[None]):
         Raises:
             ValueError: if the table is missing or malformed (:meth:`_simulated_points`), the ramp
                 durations are not usable (:meth:`_ramp_durations`), a ramp overruns the Qblox waveform
-                memory (raised by the QProgram), a reset or readout point is on the wrong side of a row's
-                ramp (:meth:`_check_crossings`), the readout levels are missing or were taken with another
+                memory (raised by the QProgram), a reset or readout point is not one of the target's
+                operating points or is on the wrong side of a row's ramp (:meth:`_check_crossings`), the readout levels are missing or were taken with another
                 pulse (:meth:`_readout_levels`), or no AC crosstalk is available for the fast-flux lines.
-            KeyError: if the reset or readout point is not one of the target's operating points.
         """
         points = self._simulated_points(target)
         durations = self._ramp_durations(target)
         operating_point = self._operating_point_name(target)
-        reset_point = self._param(target, "reset_point") or operating_point
-        readout_point = self._readout_point_name(target)
+        reset_point = self._reset_point_name(target, operating_point)
+        readout_point = self._readout_point_name(target, operating_point)
         self._check_crossings(target, points, reset_point, readout_point)
 
         # Before measuring: the readout pulse the QProgram plays must be stored, with levels taken with it.
@@ -243,7 +242,7 @@ class LandauZenerNode(FixedFluxNode[None]):
             ValueError: if the section or its table is missing or empty, a row is malformed, or two rows
                 share a φx.
         """
-        section = self.calibration_file.experiments.get(self.experiment, {}).get(str(target))
+        section = self._section_or_none(target)
         raw = (section.model_extra or {}).get("simulated_points") if section is not None else None
         if not raw:
             raise ValueError(
@@ -261,21 +260,29 @@ class LandauZenerNode(FixedFluxNode[None]):
             raise ValueError(f"{target}: the simulated_points table has more than one row per phi_x: {phi_x}")
         return points
 
-    def _readout_point_name(self, target: Target) -> str:
+    def _reset_point_name(self, target: Target, operating_point: str) -> str:
+        """The operating point ``target`` resets at: the step's ``reset_point``, else ``operating_point``.
+
+        Raises:
+            ValueError: if the step names a point ``target`` does not have.
+        """
+        named = self._param(target, "reset_point")
+        return operating_point if named is None else self._checked_point_name(target, "reset_point", named)
+
+    def _readout_point_name(self, target: Target, operating_point: str) -> str:
         """The operating point ``target`` reads out at, which the experimentalists choose per chip (QHC-1999).
 
         The step's ``readout_point``, else the section's ``readout_point`` when the step runs at the
-        section's operating point (as the section's pulses apply), else the step's operating point. An
-        unknown name fails later, where the point's flux is read.
+        section's operating point (as the section's pulses apply), else ``operating_point``.
+
+        Raises:
+            ValueError: if the step or the section names a point ``target`` does not have.
         """
         named = self._param(target, "readout_point")
-        if named is not None:
-            return named
-        operating_point = self._operating_point_name(target)
-        section = self.calibration_file.experiments.get(self.experiment, {}).get(str(target))
-        if section is not None and section.operating_point == operating_point:
-            named = (section.model_extra or {}).get("readout_point")
-        return named or operating_point
+        if named is None:
+            section = self._section_at(target, operating_point)
+            named = (section.model_extra or {}).get("readout_point") if section is not None else None
+        return operating_point if named is None else self._checked_point_name(target, "readout_point", named)
 
     def _check_crossings(
         self, target: Target, points: list[SimulatedPoint], reset_point: str, readout_point: str
@@ -295,7 +302,6 @@ class LandauZenerNode(FixedFluxNode[None]):
             ValueError: if ``return_crossing`` is not ``None`` or ``adiabatic``; if the reset point is past
                 ``z_start`` for some row; or if the readout point is before ``z_end`` for some row and
                 ``return_crossing`` is not set.
-            KeyError: if the reset or readout point is not one of ``target``'s operating points.
         """
         return_crossing = self._param(target, "return_crossing")
         if return_crossing is not None and return_crossing not in _RETURN_CROSSINGS:

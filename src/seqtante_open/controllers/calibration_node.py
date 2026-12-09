@@ -317,6 +317,19 @@ class CalibrationNode(ABC, Generic[ResultT]):
         experiment = self._leaf_experiment()
         return self.calibration_file.experiments[experiment][str(target)]
 
+    def _section_or_none(self, target: Target) -> ExperimentSection | None:
+        """``target``'s section of the node's experiment, or ``None`` when the calibration file has none."""
+        return self.calibration_file.experiments.get(self._leaf_experiment(), {}).get(str(target))
+
+    def _section_at(self, target: Target, point: str) -> ExperimentSection | None:
+        """``target``'s section when it names ``point``, else ``None``.
+
+        A section's pulses and settings belong to the operating point it names (ADR-0001), so a step running
+        at another point does not use them.
+        """
+        section = self._section_or_none(target)
+        return section if section is not None and section.operating_point == point else None
+
     def _sweep(self, target: Target, key: str) -> np.ndarray:
         """The step's ``key`` window: ``np.linspace`` arguments ``[start, stop, num]``.
 
@@ -382,10 +395,18 @@ class CalibrationNode(ABC, Generic[ResultT]):
         named = self.parameters[target].get("operating_point")
         if named is None:
             return self._section(target).operating_point
+        return self._checked_point_name(target, "operating_point", named)
+
+    def _checked_point_name(self, target: Target, key: str, named: str) -> str:
+        """``named``, given as the step's ``key``, checked to be one of ``target``'s operating points.
+
+        Raises:
+            ValueError: if ``target`` has no operating point ``named``.
+        """
         points = self.calibration_file.operating_points.get(str(target), {})
         if named not in points:
             raise ValueError(
-                f"step '{self.name}': {target} operating_point {named!r} is not one of its operating points "
+                f"step '{self.name}': {target} {key} {named!r} is not one of its operating points "
                 f"({', '.join(sorted(points)) or 'none'})"
             )
         return named
@@ -400,8 +421,8 @@ class CalibrationNode(ABC, Generic[ResultT]):
         """The pulse ``target`` plays on ``role``: ``<purpose>-<operating_point>`` (ADR-0008, QHC-1932).
 
         That is the name the shared ``qili_qprograms`` experiments play (``readout-<op>``, ``pi-<op>``) at
-        ``point``, by default the step's point (:meth:`_operating_point_name`); ``landau_zener`` reads out
-        at another point (QHC-1999). The step's resolved ``pulses`` (from ``defaults``, the step or an
+        ``point``, by default the step's point (:meth:`_operating_point_name`); a node reading out
+        elsewhere passes its point (QHC-1999). The step's resolved ``pulses`` (from ``defaults``, the step or an
         override) may name it, and so may the experiment section's ``pulses`` when ``point`` is the
         section's. Every name given must be the played one.
 
@@ -416,8 +437,8 @@ class CalibrationNode(ABC, Generic[ResultT]):
         if role.value in step_pulses:
             source = f"the pulses of step '{self.name}' (defaults, the step or an override)"
             named.append((step_pulses[role.value], source))
-        section = self.calibration_file.experiments.get(self._leaf_experiment(), {}).get(str(target))
-        if section is not None and section.operating_point == point and role in section.pulses:
+        section = self._section_at(target, point)
+        if section is not None and role in section.pulses:
             named.append((section.pulses[role], f"the {self.experiment} section"))
         for pulse, source in named:
             if pulse != played:
@@ -577,7 +598,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
 
         The readout half of :meth:`_set_operating_point_hardware`, for a node that plays no drive (the
         ``landau_zener`` flux path) and so has no drive source to arm. ``point`` defaults to the step's
-        operating point; ``landau_zener`` passes its readout point (QHC-1999).
+        operating point; a node reading out elsewhere passes its point (QHC-1999).
 
         Raises:
             TypeError: if called on a node that sets no ``experiment`` (a spine, not a leaf).
