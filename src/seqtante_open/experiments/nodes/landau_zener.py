@@ -31,16 +31,23 @@ curve with :class:`~seqtante_open.experiments.fitting.landau_zener_fit.LandauZen
 
 Where the inputs come from:
 
-- The calibration file: the idle point and the readout point are the step's operating point, which also
-  gives the readout pulse (``readout-<operating_point>``), its weights, IF, LO and attenuation, and the
-  |0>/|1> readout levels. The reset point is the operating point the step's ``reset_point`` names (the
-  step's own by default). The simulated points are the ``simulated_points`` table of the target's
-  ``landau_zener`` experiment section (ADR-0012), seeded by hand from offline simulations.
+- The calibration file: the slow flux lines are biased to the step's operating point. The readout point
+  gives the readout pulse (``readout-<readout_point>``), its weights, IF, LO and attenuation, and the
+  |0>/|1> readout levels. The experimentalists choose it per chip and qubit (QHC-1999): the step's ``readout_point``, else the
+  section's ``readout_point`` when the step runs at the section's operating point, else the step's
+  operating point. The reset point is the operating point the step's ``reset_point`` names (the step's own
+  by default). The simulated points are the ``simulated_points`` table of the target's ``landau_zener``
+  experiment section (ADR-0012), seeded by hand from offline simulations.
 - The step's tree parameters: the ramp durations, the entry/exit ramp durations, the reset hold, the
-  averages and the readout ring-up.
+  averages, the readout ring-up and ``return_crossing``.
+- The geometry: the score is against a single passage (ADR-0012), so before measuring every row is
+  checked against the reset and readout points' z flux. The reset point must be on ``z_start``'s side of
+  the row's ramp, so the entry ramp does not cross the anticrossing. A readout point on the same side
+  makes the exit ramp cross it back; that is refused unless the step sets ``return_crossing: adiabatic``,
+  the experimentalists' statement that they made the exit ramp adiabatic where it crosses.
 - The AC crosstalk on the fast-flux lines: qililab corrects the levels for it when it compiles the
   QProgram. The step's ``ac_crosstalk`` (a raw 2x2 array over the ``z``/``x`` fast-flux buses) is used
-  when set, as on BSC; otherwise the calibration's ``crosstalk_matrix_ac``.
+  when set; otherwise the calibration's ``crosstalk_matrix_ac``.
 """
 
 from __future__ import annotations
@@ -51,6 +58,7 @@ import math
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from loguru import logger
 from pydantic import BaseModel, ConfigDict, PositiveFloat, TypeAdapter, ValidationError, model_validator
 from qili_qprograms.bus_alias import Role, bus_alias
 from qili_qprograms.experiments import generalized_linear_ramps
@@ -82,13 +90,19 @@ _EXPERIMENT_NAME = "generalized_linear_ramps"
 _MIN_RAMP_DURATIONS = 4
 #: The shortest ramp a QProgram can play, in ns.
 _MIN_RAMP_DURATION = 4
+#: The ``return_crossing`` the step may state: ``adiabatic``, the exit ramp's crossing back is made adiabatic.
+_RETURN_CROSSINGS = ("adiabatic",)
 
 #: Defaults for the optional step parameters (the node's ``defaults``); every one is overridable in the
 #: tree. The measurement keys are named like the ``generalized_linear_ramps`` arguments.
 #: ``ramp_durations``, ``averages`` and ``relax_duration`` have no default. The entry ramp is needed unless
 #: a row's ramp starts at the reset point's flux, and the exit ramp unless it ends at the readout point's.
+#: ``readout_point`` ``None`` falls back to the section's, then to the step's operating point; ``return_crossing``
+#: ``None`` refuses a readout point that makes the exit ramp cross the anticrossing back (QHC-1999).
 LANDAU_ZENER_DEFAULTS: Mapping[str, Any] = {
     "reset_point": None,
+    "readout_point": None,
+    "return_crossing": None,
     "entry_ramp_duration": None,
     "entry_ramp_move_first": "z",
     "exit_ramp_duration": None,
@@ -160,24 +174,30 @@ class LandauZenerNode(FixedFluxNode[None]):
         Raises:
             ValueError: if the table is missing or malformed (:meth:`_simulated_points`), the ramp
                 durations are not usable (:meth:`_ramp_durations`), a ramp overruns the Qblox waveform
-                memory (raised by the QProgram), the readout levels are missing or were taken with another
+                memory (raised by the QProgram), a reset or readout point is not one of the target's
+                operating points or is on the wrong side of a row's ramp (:meth:`_check_crossings`), the readout levels are missing or were taken with another
                 pulse (:meth:`_readout_levels`), or no AC crosstalk is available for the fast-flux lines.
         """
         points = self._simulated_points(target)
         durations = self._ramp_durations(target)
+        operating_point = self._operating_point_name(target)
+        reset_point = self._reset_point_name(target, operating_point)
+        readout_point = self._readout_point_name(target, operating_point)
+        self._check_crossings(target, points, reset_point, readout_point)
 
         # Before measuring: the readout pulse the QProgram plays must be stored, with levels taken with it.
-        self._require_pulse(target, Role.readout, "readout")
-        self._levels[target] = self._readout_levels(target)
-        operating_point = self._operating_point_name(target)
-        reset_point = self._param(target, "reset_point") or operating_point
+        self._require_pulse(target, Role.readout, "readout", readout_point)
+        self._levels[target] = self._readout_levels(target, readout_point)
         calibration = self._with_ac_crosstalk(target)
         qprograms = [
-            [self._build(target, operating_point, reset_point, self._ramp(point, duration)) for duration in durations]
+            [
+                self._build(target, operating_point, reset_point, readout_point, self._ramp(point, duration))
+                for duration in durations
+            ]
             for point in points
         ]
 
-        self._set_readout_line(target)
+        self._set_readout_line(target, readout_point)
 
         platform = self.context.platform
         readout_bus = bus_alias(target, Role.readout)
@@ -222,7 +242,7 @@ class LandauZenerNode(FixedFluxNode[None]):
             ValueError: if the section or its table is missing or empty, a row is malformed, or two rows
                 share a φx.
         """
-        section = self.calibration_file.experiments.get(self.experiment, {}).get(str(target))
+        section = self._section_or_none(target)
         raw = (section.model_extra or {}).get("simulated_points") if section is not None else None
         if not raw:
             raise ValueError(
@@ -239,6 +259,83 @@ class LandauZenerNode(FixedFluxNode[None]):
         if len(set(phi_x)) != len(phi_x):
             raise ValueError(f"{target}: the simulated_points table has more than one row per phi_x: {phi_x}")
         return points
+
+    def _reset_point_name(self, target: Target, operating_point: str) -> str:
+        """The operating point ``target`` resets at: the step's ``reset_point``, else ``operating_point``.
+
+        Raises:
+            ValueError: if the step names a point ``target`` does not have.
+        """
+        named = self._param(target, "reset_point")
+        return operating_point if named is None else self._checked_point_name(target, "reset_point", named)
+
+    def _readout_point_name(self, target: Target, operating_point: str) -> str:
+        """The operating point ``target`` reads out at, which the experimentalists choose per chip (QHC-1999).
+
+        The step's ``readout_point``, else the section's ``readout_point`` when the step runs at the
+        section's operating point (as the section's pulses apply), else ``operating_point``.
+
+        Raises:
+            ValueError: if the step or the section names a point ``target`` does not have.
+        """
+        named = self._param(target, "readout_point")
+        if named is None:
+            section = self._section_at(target, operating_point)
+            named = (section.model_extra or {}).get("readout_point") if section is not None else None
+        return operating_point if named is None else self._checked_point_name(target, "readout_point", named)
+
+    def _check_crossings(
+        self, target: Target, points: list[SimulatedPoint], reset_point: str, readout_point: str
+    ) -> None:
+        """Refuse a reset or readout point that makes the sweep pass the anticrossing more than once (QHC-1999).
+
+        The score is against a single passage, the z ramp timed by T (ADR-0012). Each row's ramp runs from
+        ``z_start`` to ``z_end`` across the anticrossing, so the side of the ramp a point's z flux is on
+        says whether a ramp to or from it crosses. The entry ramp must not: the reset point is at or
+        before ``z_start``. The exit ramp crosses back when the readout point is before ``z_end``, and
+        then the node measures a double passage whose interference the theory curve does not describe.
+        Where to read out is the experimentalists' call per chip, so that is allowed when the step sets
+        ``return_crossing: adiabatic``, their statement that they made the exit ramp's crossing adiabatic;
+        it is logged. The check assumes the anticrossing stays within [``z_start``, ``z_end``] as x moves.
+
+        Raises:
+            ValueError: if ``return_crossing`` is not ``None`` or ``adiabatic``; if the reset point is past
+                ``z_start`` for some row; or if the readout point is before ``z_end`` for some row and
+                ``return_crossing`` is not set.
+        """
+        return_crossing = self._param(target, "return_crossing")
+        if return_crossing is not None and return_crossing not in _RETURN_CROSSINGS:
+            raise ValueError(
+                f"{target}: return_crossing must be one of {', '.join(_RETURN_CROSSINGS)} or unset; got {return_crossing!r}"
+            )
+        z_reset = self._operating_point(target, reset_point).flux.z
+        z_readout = self._operating_point(target, readout_point).flux.z
+        entering = [point.phi_x for point in points if not _before_start(z_reset, point)]
+        if entering:
+            raise ValueError(
+                f"{target}: the reset point '{reset_point}' (z = {z_reset:g}) is past z_start of the ramp at "
+                f"phi_x {entering}, so the entry ramp would cross the anticrossing before the ramp T is timed; "
+                "name a reset_point on z_start's side (QHC-1999)"
+            )
+        returning = [point.phi_x for point in points if not _past_end(z_readout, point)]
+        if not returning:
+            return
+        if return_crossing is None:
+            raise ValueError(
+                f"{target}: the readout point '{readout_point}' (z = {z_readout:g}) is before z_end of the ramp "
+                f"at phi_x {returning}, so the exit ramp crosses the anticrossing back and the node would measure "
+                "a double passage, not the single one the score assumes (ADR-0012). Name a readout_point past "
+                "z_end, or make the exit ramp adiabatic where it crosses and set return_crossing: adiabatic "
+                "(QHC-1999)"
+            )
+        logger.warning(
+            "{}: the exit ramp crosses the anticrossing back to the readout point '{}' at phi_x {}; the score "
+            "relies on the step's return_crossing: {}",
+            target,
+            readout_point,
+            returning,
+            return_crossing,
+        )
 
     def _ramp_durations(self, target: Target) -> list[int]:
         """The step's ``ramp_durations``: the durations T of the z ramp, in ns, as whole numbers.
@@ -264,14 +361,16 @@ class LandauZenerNode(FixedFluxNode[None]):
         """The z ramp of ``point`` played in ``duration`` ns at its φx: T is this ramp alone (ADR-0012)."""
         return FluxPath.from_waypoints([(point.z_end, point.phi_x, duration)], start=(point.z_start, point.phi_x))
 
-    def _build(self, target: Target, operating_point: str, reset_point: str, flux_path: Any) -> QProgram:
-        """The ``generalized_linear_ramps`` QProgram for one flux path, idle and read out at ``operating_point``."""
+    def _build(
+        self, target: Target, operating_point: str, reset_point: str, readout_point: str, flux_path: Any
+    ) -> QProgram:
+        """The ``generalized_linear_ramps`` QProgram for one flux path, idle at ``operating_point``."""
         return generalized_linear_ramps(
             calibration=self.context.calibration,
             target=str(target),
             idle_operating_point=operating_point,
             reset_point=reset_point,
-            readout_point=operating_point,
+            readout_point=readout_point,
             flux_path=flux_path,
             averages=self._param(target, "averages"),
             relax_duration=self._param(target, "relax_duration"),
@@ -282,17 +381,16 @@ class LandauZenerNode(FixedFluxNode[None]):
             exit_ramp_move_first=self._param(target, "exit_ramp_move_first"),
         )
 
-    def _readout_levels(self, target: Target) -> ReadoutLevels:
-        """The operating point's |0>/|1> readout levels, checked to be taken with the pulse the QProgram plays.
+    def _readout_levels(self, target: Target, point_name: str) -> ReadoutLevels:
+        """The readout point's |0>/|1> readout levels, checked to be taken with the pulse the QProgram plays.
 
         Raises:
-            ValueError: if the operating point stores no readout levels, stores them for another readout
+            ValueError: if the readout point stores no readout levels, stores them for another readout
                 pulse (ADR-0001, D8), or stores equal levels, which cannot normalise the signal.
         """
-        point_name = self._operating_point_name(target)
-        # The pulse generalized_linear_ramps plays at its readout point, the step's operating point.
-        readout_pulse = self._pulse(target, Role.readout, "readout")
-        levels = self._operating_point(target).readout.levels
+        # The pulse generalized_linear_ramps plays at its readout point.
+        readout_pulse = self._pulse(target, Role.readout, "readout", point_name)
+        levels = self._operating_point(target, point_name).readout.levels
         if levels is None:
             raise ValueError(f"{target}: operating point '{point_name}' stores no readout levels to normalise with")
         if levels.pulse != readout_pulse:
@@ -351,7 +449,7 @@ class LandauZenerNode(FixedFluxNode[None]):
     def analyze(self, target: Target, measurements: list[int]) -> AnalysisResult[None]:
         """Score the surface against the theory curve, save ``score_s``/``rmse``, plot, and report the ``rmse`` S.
 
-        The |0>/|1> readout levels are the operating point's and the Δ, Δε the table's, both checked by
+        The |0>/|1> readout levels are the readout point's and the Δ, Δε the table's, both checked by
         :meth:`_run_sweep` before it measured. Fit, then the check, then save, then plot: an undefined
         score never reaches the DB.
 
@@ -383,3 +481,13 @@ class LandauZenerNode(FixedFluxNode[None]):
 
     def apply(self, target: Target, result: AnalysisResult[None]) -> None:
         """A benchmark writes nothing to the calibration file; the run records the verdict (ADR-0002)."""
+
+
+def _before_start(z: float, point: SimulatedPoint) -> bool:
+    """Whether ``z`` is at or before the start of ``point``'s ramp, on the side the ramp leaves from."""
+    return (z - point.z_start) * (point.z_end - point.z_start) <= 0
+
+
+def _past_end(z: float, point: SimulatedPoint) -> bool:
+    """Whether ``z`` is at or past the end of ``point``'s ramp, on the side the ramp arrives at."""
+    return (z - point.z_end) * (point.z_end - point.z_start) >= 0

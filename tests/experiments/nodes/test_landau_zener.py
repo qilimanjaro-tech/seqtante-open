@@ -50,14 +50,21 @@ READOUT_IF = 1e8
 READOUT_ATT = 50.0
 IDLE = (0.1, 0.2)
 SWEET_SPOT = (0.0, 0.5)
+#: Past z_end of every row, so the exit ramp does not cross the anticrossing back (QHC-1999).
+FAR_SIDE = (0.4, 0.2)
+FAR_SIDE_LO = 7.2e9
 LEVEL_0 = 0.0
 LEVEL_1 = 1.0
 THRESHOLD = 0.25
-READOUT_PULSE = "readout-reset"
+RESET_PULSE = "readout-reset"
+READOUT_PULSE = "readout-far_side"
+#: |1> at the reset point, distinct from the far side's, to tell which levels normalised the signal.
+RESET_LEVEL_1 = 0.5
 AC_CROSSTALK = [[1.0, 0.1], [0.05, 1.0]]
 
 #: The table as it is seeded, out of phi_x order; the node sweeps it sorted. Neither ramp starts or ends
-#: at the reset point's flux, so both need the entry and exit ramps.
+#: at the reset point's flux, so both need the entry and exit ramps. Both ramps run up in z, between the
+#: reset point (z = 0.1) and the far side (z = 0.4).
 SIMULATED_POINTS = [
     {"phi_x": 0.25, "z_start": 0.15, "z_end": 0.3, "min_gap": 0.065, "detuning_span": 1.85},
     {"phi_x": 0.2, "z_start": 0.12, "z_end": 0.28, "min_gap": 0.05, "detuning_span": 1.9},
@@ -72,6 +79,7 @@ PARAMS = {
     "entry_ramp_duration": [40, 60],
     "exit_ramp_duration": 50,
     "ac_crosstalk": AC_CROSSTALK,
+    "readout_point": "far_side",
 }
 
 
@@ -120,12 +128,14 @@ class FakeLandauZenerFit:
         return None
 
 
-def _point(flux: tuple[float, float], levels_pulse: str = READOUT_PULSE, level_1: float = LEVEL_1) -> OperatingPoint:
+def _point(
+    flux: tuple[float, float], levels_pulse: str, level_1: float = LEVEL_1, readout_lo: float = READOUT_LO
+) -> OperatingPoint:
     return OperatingPoint(
         flux=Flux(z=flux[0], x=flux[1]),
         drive=DriveFreqs(lo=2.9e9, if_=-0.1e9),
         readout=ReadoutFreqs(
-            lo=READOUT_LO,
+            lo=readout_lo,
             if_=READOUT_IF,
             attenuation=READOUT_ATT,
             levels=ReadoutLevels(
@@ -137,35 +147,48 @@ def _point(flux: tuple[float, float], levels_pulse: str = READOUT_PULSE, level_1
     )
 
 
+def _add_readout_pulse(calibration: Calibration, name: str) -> None:
+    calibration.add_waveform(
+        READOUT_BUS, name, IQPair(I=Square(amplitude=0.1, duration=1000), Q=Square(amplitude=0.0, duration=1000))
+    )
+
+
 def _calibration(
     readout_levels_pulse: str = READOUT_PULSE,
     simulated_points: list | None = SIMULATED_POINTS,
     level_1: float = LEVEL_1,
+    section_readout_point: str | None = None,
 ) -> Calibration:
+    """The reset point idles and resets; ``far_side``, past every row's z_end, reads out with its own levels.
+
+    ``readout_levels_pulse`` and ``level_1`` are ``far_side``'s; ``reset`` keeps levels for its own pulse
+    with |1> at 0.5, so a test can tell which point's levels normalised the signal.
+    """
     calibration = Calibration()
     # The run needs a DC crosstalk matrix to set the slow flux (separate from the AC one on the fast lines).
     calibration.crosstalk_matrix = CrosstalkMatrix.from_array(buses=DC_FLUX_BUSES, matrix_array=np.eye(2))
-    calibration.add_waveform(
-        READOUT_BUS,
-        READOUT_PULSE,
-        IQPair(I=Square(amplitude=0.1, duration=1000), Q=Square(amplitude=0.0, duration=1000)),
-    )
+    _add_readout_pulse(calibration, RESET_PULSE)
+    _add_readout_pulse(calibration, READOUT_PULSE)
+    extra = {} if simulated_points is None else {"simulated_points": simulated_points}
+    if section_readout_point is not None:
+        extra["readout_point"] = section_readout_point
     write_calibration_file(
         calibration,
         CalibrationFile(
             operating_points_version=1,
             operating_points={
                 "q1": {
-                    "reset": _point(IDLE, readout_levels_pulse, level_1),
+                    "reset": _point(IDLE, RESET_PULSE, RESET_LEVEL_1),
                     "sweet_spot": _point(SWEET_SPOT, "readout-sweet_spot"),
+                    "far_side": _point(FAR_SIDE, readout_levels_pulse, level_1, readout_lo=FAR_SIDE_LO),
                 },
             },
             experiments={
                 "landau_zener": {
                     "q1": ExperimentSection(
                         operating_point="reset",
-                        pulses={Role.readout: READOUT_PULSE},
-                        **({} if simulated_points is None else {"simulated_points": simulated_points}),
+                        pulses={Role.readout: RESET_PULSE},
+                        **extra,
                     )
                 }
             },
@@ -213,7 +236,8 @@ def test_sweeps_each_phi_x_row_over_the_ramp_durations_and_reports_the_score(bui
     failed = node.run({})
 
     assert failed == []
-    # One QProgram per (phi_x, T): rows sorted by phi_x, durations inner, at the step's operating point.
+    # One QProgram per (phi_x, T): rows sorted by phi_x, durations inner, idling and resetting at the step's
+    # operating point and reading out at the step's readout point, past every row's z_end.
     rows = sorted(SIMULATED_POINTS, key=lambda row: row["phi_x"])
     assert len(builds) == len(rows) * len(RAMP_DURATIONS)
     expected = [(row, duration) for row in rows for duration in RAMP_DURATIONS]
@@ -223,7 +247,7 @@ def test_sweeps_each_phi_x_row_over_the_ramp_durations_and_reports_the_score(bui
         assert (build["idle_operating_point"], build["reset_point"], build["readout_point"]) == (
             "reset",
             "reset",
-            "reset",
+            "far_side",
         )
         # The z ramp alone, from z_start to z_end at the row's phi_x, played in T (ADR-0012).
         path = build["flux_path"]
@@ -244,8 +268,8 @@ def test_sweeps_each_phi_x_row_over_the_ramp_durations_and_reports_the_score(bui
         assert compiled_with is not calibration
         assert set(compiled_with.crosstalk_matrix_ac.matrix) == set(FAST_FLUX_BUSES)
         assert compiled_with.crosstalk_matrix_ac.matrix["fast_flux_z_q1"]["fast_flux_x_q1"] == pytest.approx(0.1)
-        # The readout line sits at the operating point's LO and attenuation; no drive is touched.
-        assert execution["values"][READOUT_BUS, Parameter.LO_FREQUENCY] == int(READOUT_LO)
+        # The readout line sits at the readout point's LO and attenuation; no drive is touched.
+        assert execution["values"][READOUT_BUS, Parameter.LO_FREQUENCY] == int(FAR_SIDE_LO)
         assert execution["values"][READOUT_BUS, Parameter.OUT0_ATT] == int(READOUT_ATT)
         assert all(alias != "drive_q1" for alias, _ in execution["values"])
     assert calibration.crosstalk_matrix_ac is None
@@ -257,7 +281,7 @@ def test_sweeps_each_phi_x_row_over_the_ramp_durations_and_reports_the_score(bui
     assert stream.kwargs["loops"]["phi_x"]["array"] == [0.2, 0.25]
     assert stream.kwargs["loops"]["ramp_duration"]["array"] == RAMP_DURATIONS
     assert ((1, 3, 2), THRESHOLD) in stream.writes
-    # analyze scored with the operating point's readout levels and each row's Delta and Delta-epsilon, in sweep order.
+    # analyze scored with the readout point's levels and each row's Delta and Delta-epsilon, in sweep order.
     assert FakeLandauZenerFit.last == {
         "measurement_id": FakeStreamArray.measurement_id,
         "target": "q1",
@@ -292,7 +316,7 @@ def test_the_reset_point_can_be_another_operating_point(builds):
     _make(_calibration(), LandauZenerPlatform(), reset_point="sweet_spot").run({})
 
     assert {build["reset_point"] for build in builds} == {"sweet_spot"}
-    assert {build["readout_point"] for build in builds} == {"reset"}
+    assert {build["readout_point"] for build in builds} == {"far_side"}
 
 
 def test_without_a_step_matrix_the_calibrations_ac_crosstalk_is_used(builds):
@@ -315,6 +339,8 @@ def test_without_a_step_matrix_the_calibrations_ac_crosstalk_is_used(builds):
         pytest.param({"ramp_durations": [10, 40, 20, 80]}, id="durations_not_increasing"),
         pytest.param({"ramp_durations": [10, 20.5, 40, 80]}, id="fractional_duration"),
         pytest.param({"ramp_durations": [2, 20, 40, 80]}, id="duration_under_4_ns"),
+        pytest.param({"readout_point": "nowhere"}, id="unknown_readout_point"),
+        pytest.param({"return_crossing": "diabatic"}, id="unknown_return_crossing"),
     ],
 )
 def test_an_unrunnable_step_fails_the_target_before_measuring(builds, params):
@@ -394,21 +420,25 @@ def test_refuses_equal_readout_levels_before_measuring(builds):
 
 
 def test_a_step_naming_another_point_idles_reads_out_and_normalises_there(builds):
-    """The section names ``reset``; a step naming ``sweet_spot`` runs there (QHC-1936)."""
+    """The section names ``reset``; a step naming ``sweet_spot`` and no readout point runs there (QHC-1936)."""
     calibration = _calibration()
-    calibration.add_waveform(
-        READOUT_BUS,
-        "readout-sweet_spot",
-        IQPair(I=Square(amplitude=0.1, duration=1000), Q=Square(amplitude=0.0, duration=1000)),
-    )
+    _add_readout_pulse(calibration, "readout-sweet_spot")
 
-    failed = _make(calibration, LandauZenerPlatform(), operating_point="sweet_spot").run({})
+    # Reading out where it resets, the exit ramp crosses back, so the step states it is adiabatic.
+    node = _make(
+        calibration,
+        LandauZenerPlatform(),
+        operating_point="sweet_spot",
+        readout_point=None,
+        return_crossing="adiabatic",
+    )
+    failed = node.run({})
 
     assert failed == []
     assert {(build["idle_operating_point"], build["readout_point"]) for build in builds} == {
         ("sweet_spot", "sweet_spot")
     }
-    # Normalised with sweet_spot's levels, tagged readout-sweet_spot; reset's (readout-reset) would be refused.
+    # Normalised with sweet_spot's levels, not reset's.
     assert FakeLandauZenerFit.last["level_1"] == LEVEL_1
 
 
@@ -416,8 +446,115 @@ def test_a_missing_readout_pulse_fails_the_target_before_measuring(builds):
     platform = LandauZenerPlatform()
 
     # No readout-sweet_spot pulse is stored.
-    failed = _make(_calibration(), platform, operating_point="sweet_spot").run({})
+    failed = _make(_calibration(), platform, readout_point="sweet_spot", return_crossing="adiabatic").run({})
 
     assert failed == ["q1"]
     assert builds == []
     assert platform.executions == 0
+
+
+def test_reading_out_before_z_end_without_stating_the_return_crossing_fails_before_measuring(builds):
+    """The reset point is before z_start, so reading out there makes the exit ramp cross back (QHC-1999)."""
+    platform = LandauZenerPlatform()
+    node = _make(_calibration(), platform, readout_point=None)
+
+    with pytest.raises(ValueError, match=r"before z_end of the ramp at phi_x \[0.2, 0.25\].*return_crossing"):
+        node.execute_node([Q1])
+    assert node.run({}) == ["q1"]
+    assert builds == []
+    assert platform.executions == 0
+
+
+def test_a_stated_adiabatic_return_crossing_reads_out_before_z_end_and_is_logged(builds, warnings_log):
+    platform = LandauZenerPlatform()
+
+    failed = _make(_calibration(), platform, readout_point=None, return_crossing="adiabatic").run({})
+
+    assert failed == []
+    assert {build["readout_point"] for build in builds} == {"reset"}
+    assert all(run["values"][READOUT_BUS, Parameter.LO_FREQUENCY] == int(READOUT_LO) for run in platform.runs)
+    assert FakeLandauZenerFit.last["level_1"] == RESET_LEVEL_1
+    assert any("crosses the anticrossing back to the readout point 'reset'" in message for message in warnings_log)
+
+
+def test_a_reset_point_past_z_start_fails_even_with_the_return_crossing_stated(builds):
+    """The entry ramp would cross the anticrossing before T is timed, which no statement makes single-passage."""
+    platform = LandauZenerPlatform()
+    node = _make(_calibration(), platform, reset_point="far_side", return_crossing="adiabatic")
+
+    with pytest.raises(ValueError, match="entry ramp would cross the anticrossing"):
+        node.execute_node([Q1])
+    assert platform.executions == 0
+
+
+def test_the_sections_readout_point_is_used_when_the_step_names_none(builds):
+    failed = _make(_calibration(section_readout_point="far_side"), LandauZenerPlatform(), readout_point=None).run({})
+
+    assert failed == []
+    assert {build["readout_point"] for build in builds} == {"far_side"}
+
+
+def test_the_sections_readout_point_is_ignored_when_the_step_runs_at_another_point(builds):
+    """As the section's pulses, its readout point belongs to the section's operating point (``reset``)."""
+    calibration = _calibration(section_readout_point="far_side")
+    _add_readout_pulse(calibration, "readout-sweet_spot")
+
+    node = _make(
+        calibration,
+        LandauZenerPlatform(),
+        operating_point="sweet_spot",
+        readout_point=None,
+        return_crossing="adiabatic",
+    )
+
+    assert node.run({}) == []
+    assert {build["readout_point"] for build in builds} == {"sweet_spot"}
+
+
+def test_a_ramp_down_in_z_resets_above_z_start_and_reads_out_below_z_end(builds):
+    """The sides follow each row's ramp direction, not a fixed z: here the far side resets and reset reads out."""
+    descending = [{**row, "z_start": row["z_end"], "z_end": row["z_start"]} for row in SIMULATED_POINTS]
+
+    failed = _make(
+        _calibration(simulated_points=descending), LandauZenerPlatform(), reset_point="far_side", readout_point="reset"
+    ).run({})
+
+    assert failed == []
+    assert {(build["reset_point"], build["readout_point"]) for build in builds} == {("far_side", "reset")}
+
+
+@pytest.mark.parametrize(
+    ("z", "before_start", "past_end"),
+    [
+        pytest.param(0.0, True, False, id="before_start"),
+        pytest.param(0.1, True, False, id="at_start"),
+        pytest.param(0.2, False, False, id="inside"),
+        pytest.param(0.3, False, True, id="at_end"),
+        pytest.param(0.4, False, True, id="past_end"),
+    ],
+)
+@pytest.mark.parametrize("descending", [False, True], ids=["up", "down"])
+def test_the_side_of_a_ramp_a_z_flux_is_on(z, before_start, past_end, descending):
+    point = lz_module.SimulatedPoint(phi_x=0.2, z_start=0.1, z_end=0.3, min_gap=0.05, detuning_span=1.9)
+    if descending:
+        # Mirror the ramp and z about 0.2: the same geometry, ramping down.
+        point = point.model_copy(update={"z_start": 0.3, "z_end": 0.1})
+        z = round(0.4 - z, 12)
+
+    assert lz_module._before_start(z, point) is before_start
+    assert lz_module._past_end(z, point) is past_end
+
+
+@pytest.mark.parametrize("key", ["reset_point", "readout_point"])
+def test_an_unknown_reset_or_readout_point_is_refused_as_an_unknown_operating_point_is(builds, key):
+    node = _make(_calibration(), LandauZenerPlatform(), **{key: "nowhere"})
+
+    with pytest.raises(ValueError, match=rf"step 'lz': q1 {key} 'nowhere' is not one of its operating points"):
+        node.execute_node([Q1])
+
+
+def test_an_unknown_readout_point_in_the_section_is_refused(builds):
+    node = _make(_calibration(section_readout_point="nowhere"), LandauZenerPlatform(), readout_point=None)
+
+    with pytest.raises(ValueError, match="readout_point 'nowhere' is not one of its operating points"):
+        node.execute_node([Q1])

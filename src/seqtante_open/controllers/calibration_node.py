@@ -317,6 +317,19 @@ class CalibrationNode(ABC, Generic[ResultT]):
         experiment = self._leaf_experiment()
         return self.calibration_file.experiments[experiment][str(target)]
 
+    def _section_or_none(self, target: Target) -> ExperimentSection | None:
+        """``target``'s section of the node's experiment, or ``None`` when the calibration file has none."""
+        return self.calibration_file.experiments.get(self._leaf_experiment(), {}).get(str(target))
+
+    def _section_at(self, target: Target, point: str) -> ExperimentSection | None:
+        """``target``'s section when it names ``point``, else ``None``.
+
+        A section's pulses and settings belong to the operating point it names (ADR-0001), so a step running
+        at another point does not use them.
+        """
+        section = self._section_or_none(target)
+        return section if section is not None and section.operating_point == point else None
+
     def _sweep(self, target: Target, key: str) -> np.ndarray:
         """The step's ``key`` window: ``np.linspace`` arguments ``[start, stop, num]``.
 
@@ -382,41 +395,50 @@ class CalibrationNode(ABC, Generic[ResultT]):
         named = self.parameters[target].get("operating_point")
         if named is None:
             return self._section(target).operating_point
+        return self._checked_point_name(target, "operating_point", named)
+
+    def _checked_point_name(self, target: Target, key: str, named: str) -> str:
+        """``named``, given as the step's ``key``, checked to be one of ``target``'s operating points.
+
+        Raises:
+            ValueError: if ``target`` has no operating point ``named``.
+        """
         points = self.calibration_file.operating_points.get(str(target), {})
         if named not in points:
             raise ValueError(
-                f"step '{self.name}': {target} operating_point {named!r} is not one of its operating points "
+                f"step '{self.name}': {target} {key} {named!r} is not one of its operating points "
                 f"({', '.join(sorted(points)) or 'none'})"
             )
         return named
 
-    def _operating_point(self, target: Target) -> OperatingPoint:
-        """``target``'s operating point for this step (:meth:`_operating_point_name`)."""
+    def _operating_point(self, target: Target, point: str | None = None) -> OperatingPoint:
+        """``target``'s operating point ``point``; by default the step's (:meth:`_operating_point_name`)."""
         # Resolved first, so a spine fails here before the calibration file is read.
-        point = self._operating_point_name(target)
+        point = point or self._operating_point_name(target)
         return operating_point_for(self.calibration_file, target, point)
 
-    def _pulse(self, target: Target, role: Role, purpose: PulsePurpose) -> str:
+    def _pulse(self, target: Target, role: Role, purpose: PulsePurpose, point: str | None = None) -> str:
         """The pulse ``target`` plays on ``role``: ``<purpose>-<operating_point>`` (ADR-0008, QHC-1932).
 
         That is the name the shared ``qili_qprograms`` experiments play (``readout-<op>``, ``pi-<op>``) at
-        the step's point (:meth:`_operating_point_name`). The step's resolved ``pulses`` (from ``defaults``,
-        the step or an override) may name it, and so may the experiment section's ``pulses`` when the step
-        runs at the section's point. Every name given must be the played one.
+        ``point``, by default the step's point (:meth:`_operating_point_name`); a node reading out
+        elsewhere passes its point (QHC-1999). The step's resolved ``pulses`` (from ``defaults``, the step or an
+        override) may name it, and so may the experiment section's ``pulses`` when ``point`` is the
+        section's. Every name given must be the played one.
 
         Raises:
             ValueError: if the step's pulses or the section name a different pulse for ``role``, which the
                 QProgram would not play.
         """
-        point = self._operating_point_name(target)
+        point = point or self._operating_point_name(target)
         played = pulse_name(purpose, point)
         named: list[tuple[str, str]] = []
         step_pulses = self.parameters[target].get("pulses") or {}
         if role.value in step_pulses:
             source = f"the pulses of step '{self.name}' (defaults, the step or an override)"
             named.append((step_pulses[role.value], source))
-        section = self.calibration_file.experiments.get(self._leaf_experiment(), {}).get(str(target))
-        if section is not None and section.operating_point == point and role in section.pulses:
+        section = self._section_at(target, point)
+        if section is not None and role in section.pulses:
             named.append((section.pulses[role], f"the {self.experiment} section"))
         for pulse, source in named:
             if pulse != played:
@@ -426,13 +448,13 @@ class CalibrationNode(ABC, Generic[ResultT]):
                 )
         return played
 
-    def _require_pulse(self, target: Target, role: Role, purpose: PulsePurpose) -> str:
+    def _require_pulse(self, target: Target, role: Role, purpose: PulsePurpose, point: str | None = None) -> str:
         """:meth:`_pulse`, checked to exist on its bus, so a missing pulse fails before any hardware is set.
 
         Raises:
             ValueError: if the step or section names another pulse, or the pulse is not in ``Calibration.waveforms``.
         """
-        name = self._pulse(target, role, purpose)
+        name = self._pulse(target, role, purpose, point)
         bus = bus_alias(target, role)
         if not self.context.calibration.has_waveform(bus, name):
             raise ValueError(
@@ -571,22 +593,23 @@ class CalibrationNode(ABC, Generic[ResultT]):
         for parameter, value in drive_writes:
             self.restore.set(drive_bus, parameter, value)
 
-    def _set_readout_line(self, target: Target) -> None:
-        """Set ``target``'s readout LO and attenuation at the step's operating point, through the restore handle.
+    def _set_readout_line(self, target: Target, point: str | None = None) -> None:
+        """Set ``target``'s readout LO and attenuation at ``point``, through the restore handle.
 
         The readout half of :meth:`_set_operating_point_hardware`, for a node that plays no drive (the
-        ``landau_zener`` flux path) and so has no drive source to arm.
+        ``landau_zener`` flux path) and so has no drive source to arm. ``point`` defaults to the step's
+        operating point; a node reading out elsewhere passes its point (QHC-1999).
 
         Raises:
             TypeError: if called on a node that sets no ``experiment`` (a spine, not a leaf).
             ValueError: if the readout attenuation is not a whole number of dB.
         """
-        point = self._operating_point(target)
-        attenuation = point.readout.attenuation
+        readout_at = self._operating_point(target, point)
+        attenuation = readout_at.readout.attenuation
         if not float(attenuation).is_integer():
             raise ValueError(f"{target}: readout attenuation {attenuation} dB is not a whole number of dB")
         readout_bus = bus_alias(target, Role.readout)
-        self.restore.set(readout_bus, Parameter.LO_FREQUENCY, round(point.readout.lo))
+        self.restore.set(readout_bus, Parameter.LO_FREQUENCY, round(readout_at.readout.lo))
         self.restore.set(readout_bus, Parameter.OUT0_ATT, int(attenuation))
 
     def run(self, dead_targets: dict[str, str]) -> list[str]:

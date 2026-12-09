@@ -65,8 +65,12 @@ The operating point at the bottom of the qubit's frequency-versus-flux parabola,
 _Avoid_: SS, flux sweet spot, symmetry point
 
 **Reset point**:
-The operating point at which the qubit frequency equals a fixed target frequency, where the qubit is read out and to which it returns between and after experiments.
+The operating point at which the qubit frequency equals a fixed target frequency, where the qubit is read out (unless a step reads out at a readout point) and to which it returns between and after experiments.
 _Avoid_: Idle point, park point, home, RO point
+
+**Readout point**:
+The operating point a Landau-Zener step reads out at, chosen by the experimentalists per chip and qubit. It is normally on the far side of the anticrossing from the reset point, so the qubit passes the anticrossing only once on its way there. It can be on the reset point's side only if the experimentalists make the crossing back adiabatic. Every other step reads out at the operating point it runs at.
+_Avoid_: RO point
 
 **Pulse**:
 A named waveform played on one bus of a target, such as a readout pulse or a pi pulse, stored once in the calibration file and chosen by name wherever it is played.
