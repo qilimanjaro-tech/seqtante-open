@@ -243,10 +243,11 @@ class _LandauZenerResults(TypedDict):
 class LandauZenerFit(FittingClass[_LandauZenerResults]):
     """Score the Landau-Zener φx-by-T surface against the closed-form theory curve (ADR-0012, QHC-1921).
 
-    The averaged readout quadratures are rotated to the real axis (:meth:`FittingClass.rotate_iq`, over the
-    whole surface) and mapped to ``P' = (signal - level_0)/(level_1 - level_0)`` with the |0>/|1> readout
-    levels of the step's operating point (ADR-0001). The levels and each φx's simulated Δ and Δε come from
-    the node, which reads them from the calibration file and checks them before measuring.
+    The averaged readout quadratures are rotated by the IQ angle the |0>/|1> readout levels of the step's
+    operating point were taken in (ADR-0001), not by an angle of their own, so the signal and the levels are
+    projections on the same axis. The signal is then mapped to ``P' = (signal - level_0)/(level_1 - level_0)``.
+    The levels, their angle and each φx's simulated Δ and Δε come from the node, which reads them from the
+    calibration file and checks them before measuring.
 
     Args:
         measurement_id (int): Id of the measurement: an ``[I, Q, threshold]`` stream over the
@@ -254,6 +255,7 @@ class LandauZenerFit(FittingClass[_LandauZenerResults]):
         target (str): Measured target token, e.g. ``"q1"``.
         level_0 (float): The |0> readout level, in the rotated-signal units.
         level_1 (float): The |1> readout level, in the rotated-signal units.
+        iq_angle (float): The IQ angle the levels were taken in, in rad (``ReadoutLevels.iq_angle``).
         min_gap (Sequence[float]): Δ for each φx of the loop, in GHz.
         detuning_span (Sequence[float]): Δε for each φx of the loop, in GHz.
         path (str | None, optional): Directory the plot is saved into; if None the plot is shown.
@@ -268,6 +270,7 @@ class LandauZenerFit(FittingClass[_LandauZenerResults]):
         target: str,
         level_0: float,
         level_1: float,
+        iq_angle: float,
         min_gap: Sequence[float],
         detuning_span: Sequence[float],
         path: str | None = None,
@@ -283,7 +286,7 @@ class LandauZenerFit(FittingClass[_LandauZenerResults]):
                 "detuning_span were given"
             )
         iq = self.array[..., 0] + 1j * self.array[..., 1]
-        signal = np.real(self.rotate_iq(iq.ravel())).reshape(iq.shape)
+        signal = np.real(self.rotate_iq(iq, iq_angle))
         self.transition_probability = (signal - level_0) / (level_1 - level_0)
         self.min_gap = np.asarray(min_gap, dtype=float)
         self.detuning_span = np.asarray(detuning_span, dtype=float)

@@ -71,7 +71,7 @@ The theory curve is for a single passage. Each row's ramp runs from `z_start` to
 
 ## Normalisation
 
-The measured signal is rotated (`rotate_iq`) and normalised with the |0⟩ and |1⟩ readout levels that the Rabi step at the readout point wrote (ADR-0001). *(The reset point until 2026-12-09, QHC-1999.)*
+The measured signal is rotated by the `iq_angle` stored with the |0⟩ and |1⟩ readout levels, and normalised with those levels, which the Rabi step at the readout point wrote (ADR-0001). The levels are projections on that angle, so the signal is in the frame they were projected in. *(The reset point until 2026-12-09, QHC-1999. Rotated by its own principal axis, `rotate_iq`, until 2026-12-09, QHC-1998.)*
 
 ```
 P' = (V − level_0) / (level_1 − level_0)

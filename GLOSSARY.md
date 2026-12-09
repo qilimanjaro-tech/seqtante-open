@@ -77,7 +77,7 @@ A named waveform played on one bus of a target, such as a readout pulse or a pi 
 _Avoid_: Default pulse, pulse settings
 
 **Readout levels**:
-The measured signal of |0⟩ and |1⟩ at an operating point, used to turn a signal into a population.
+The measured signal of |0⟩ and |1⟩ at an operating point, used to turn a signal into a population. They are projections on the IQ angle stored with them (`iq_angle`), so a signal normalised with them must be rotated by the same angle.
 _Avoid_: Rabi levels, amplitudes
 
 **Experiment section**:
