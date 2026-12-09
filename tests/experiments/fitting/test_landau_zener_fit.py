@@ -22,6 +22,7 @@ decay fit and the noise estimate.
 import math
 
 import numpy as np
+import plotly.graph_objects as go
 import pytest
 
 from seqtante_open.experiments.fitting import landau_zener_fit as lz
@@ -71,6 +72,45 @@ class TestLandauZenerFit(FittingTestCase):
         "results.gap_ratio": lambda ratios: np.allclose(ratios, 1.0, atol=0.05),
     }
     PLOTS = ["landau_zener_q1 ID 1.png"]
+
+    @staticmethod
+    def _figure(fitted, monkeypatch) -> go.Figure:
+        figures = []
+        monkeypatch.setattr(fitted, "save_plot", lambda fig, title: figures.append(fig))
+        fitted.plot()
+        return figures[0]
+
+    def test_plot_draws_each_phi_x_in_one_colour(self, fitted, monkeypatch) -> None:
+        """A φx's markers and theory line share a colour and a legend group, and no two φx share either."""
+        fig = self._figure(fitted, monkeypatch)
+        markers = [trace for trace in fig.data if trace.mode == "markers" and trace.legendgroup]
+        lines = [trace for trace in fig.data if trace.mode == "lines" and trace.legendgroup]
+        assert [m.marker.color for m in markers] == [line.line.color for line in lines]
+        assert [m.legendgroup for m in markers] == [line.legendgroup for line in lines]
+        assert len({m.marker.color for m in markers}) == len({m.legendgroup for m in markers}) == len(fitted.phi_x)
+
+    def test_plot_legend_names_each_phi_x_once_and_the_two_kinds_of_trace(self, fitted, monkeypatch) -> None:
+        fig = self._figure(fitted, monkeypatch)
+        in_legend = [trace.name for trace in fig.data if trace.showlegend is not False]
+        assert in_legend == [f"φx = {phi_x:.4g}" for phi_x in fitted.phi_x] + ["measured", "theory"]
+
+    def test_plot_draws_the_theory_smoother_than_the_measurement(self, fitted, monkeypatch) -> None:
+        """The theory line spans the measured durations on a finer grid, and matches the stored theory on it."""
+        line = next(trace for trace in self._figure(fitted, monkeypatch).data if trace.mode == "lines")
+        assert len(line.x) > len(fitted.durations)
+        assert (line.x[0], line.x[-1]) == pytest.approx((fitted.durations[0], fitted.durations[-1]))
+        np.testing.assert_allclose(np.interp(fitted.durations, line.x, line.y), fitted.theory[0], atol=0.01)
+
+    def test_plot_title_puts_the_scores_on_a_second_smaller_line(self, fitted, monkeypatch) -> None:
+        heading, scores = self._figure(fitted, monkeypatch).layout.title.text.split("<br>")
+        assert heading == "Landau-Zener q1, ID: 1"
+        assert scores.startswith("<sup>S_rmse = ") and scores.endswith("</sup>")
+
+    def test_plot_labels_the_log_axis_with_full_values(self, fitted, monkeypatch) -> None:
+        """25 durations are too many to label, so the 1-2-5 values in their range are."""
+        xaxis = self._figure(fitted, monkeypatch).layout.xaxis
+        assert list(xaxis.ticktext) == ["5", "10", "20", "50", "100", "200"]  # DURATIONS span 5-400 ns
+        assert list(xaxis.tickvals) == [5, 10, 20, 50, 100, 200]
 
     def test_save_fitting(self, environment, fitted) -> None:
         """The database keys are ``score_s`` (the benchmark S) and ``rmse`` (its distance D), as Natàlia decided."""
@@ -202,3 +242,12 @@ def test_an_unresolved_decay_keeps_its_fit_residuals():
 def test_the_successive_scatter_estimates_white_noise():
     noise = np.random.default_rng(3).normal(0, 0.05, 20_000)
     assert math.sqrt(lz.successive_scatter(noise)) == pytest.approx(0.05, rel=0.03)
+
+
+def test_log_axis_ticks_are_the_durations_when_few() -> None:
+    assert lz.log_axis_ticks(np.array([5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0])) == [5, 10, 20, 40, 80, 160, 320]
+
+
+def test_log_axis_ticks_fall_back_to_the_values_when_the_range_holds_one_tick() -> None:
+    values = np.linspace(6.0, 9.0, 13)
+    assert lz.log_axis_ticks(values) == list(values)
