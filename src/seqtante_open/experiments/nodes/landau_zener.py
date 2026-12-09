@@ -47,7 +47,7 @@ Where the inputs come from:
   the experimentalists' statement that they made the exit ramp adiabatic where it crosses.
 - The AC crosstalk on the fast-flux lines: qililab corrects the levels for it when it compiles the
   QProgram. The step's ``ac_crosstalk`` (a raw 2x2 array over the ``z``/``x`` fast-flux buses) is used
-  when set, as on BSC; otherwise the calibration's ``crosstalk_matrix_ac``.
+  when set; otherwise the calibration's ``crosstalk_matrix_ac``.
 """
 
 from __future__ import annotations
