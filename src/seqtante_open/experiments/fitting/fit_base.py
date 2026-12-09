@@ -298,7 +298,14 @@ class FittingClass(ABC, Generic[ResultsT]):
 
     @staticmethod
     def principal_iq_angle(arr: np.ndarray) -> float:
-        """The angle, in rad, of the principal axis of the IQ points ``arr``, its sign pinned to positive I."""
+        """The angle of the principal axis of the IQ points ``arr``, the one :meth:`rotate_iq` uses without an angle.
+
+        Args:
+            arr (np.ndarray): complex IQ points.
+
+        Returns:
+            float: the angle in rad, in [-π/2, π/2]: the axis's sign is pinned to positive I.
+        """
         cov = np.cov(arr.real, arr.imag)
         # eigh, not eig: cov is symmetric, and eig returns complex eigenpairs on numpy >= 2.5.
         w, v = np.linalg.eigh(cov)

@@ -72,7 +72,7 @@ RABI_DEFAULTS: Mapping[str, Any] = {
 
 @dataclass(frozen=True)
 class RabiFitted:
-    """What ``analyze`` hands ``apply``: the pi amplitude, the two readout levels (with uncertainty) and their IQ angle."""
+    """What ``analyze`` hands ``apply``: the pi amplitude, the two readout levels (with uncertainty), their IQ angle."""
 
     pi_amplitude: float
     level_0: float
