@@ -55,7 +55,7 @@ from __future__ import annotations
 import copy
 import itertools
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from loguru import logger
@@ -386,7 +386,8 @@ class LandauZenerNode(FixedFluxNode[None]):
 
         Raises:
             ValueError: if the readout point stores no readout levels, stores them for another readout
-                pulse (ADR-0001, D8), or stores equal levels, which cannot normalise the signal.
+                pulse (ADR-0001, D8), stores them without the IQ angle they were taken in, or stores equal
+                levels, which cannot normalise the signal.
         """
         # The pulse generalized_linear_ramps plays at its readout point.
         readout_pulse = self._pulse(target, Role.readout, "readout", point_name)
@@ -397,6 +398,11 @@ class LandauZenerNode(FixedFluxNode[None]):
             raise ValueError(
                 f"{target}: the readout levels at operating point '{point_name}' were taken with pulse "
                 f"'{levels.pulse}', but the QProgram plays '{readout_pulse}'; refusing to use them"
+            )
+        if levels.iq_angle is None:
+            raise ValueError(
+                f"{target}: the readout levels at operating point '{point_name}' have no iq_angle, so the signal "
+                "cannot be rotated into their frame; rerun the rabi readout_levels step at that point"
             )
         if levels.level_0.nominal == levels.level_1.nominal:
             raise ValueError(
@@ -449,9 +455,9 @@ class LandauZenerNode(FixedFluxNode[None]):
     def analyze(self, target: Target, measurements: list[int]) -> AnalysisResult[None]:
         """Score the surface against the theory curve, save ``score_s``/``rmse``, plot, and report the ``rmse`` S.
 
-        The |0>/|1> readout levels are the readout point's and the Δ, Δε the table's, both checked by
-        :meth:`_run_sweep` before it measured. Fit, then the check, then save, then plot: an undefined
-        score never reaches the DB.
+        The |0>/|1> readout levels and their IQ angle are the readout point's and the Δ, Δε the table's,
+        both checked by :meth:`_run_sweep` before it measured. Fit, then the check, then save, then plot:
+        an undefined score never reaches the DB.
 
         Raises:
             AnalysisError: when the ``rmse`` S is undefined: a non-finite point in the data, or a zero
@@ -463,6 +469,7 @@ class LandauZenerNode(FixedFluxNode[None]):
             target=str(target),
             level_0=levels.level_0.nominal,
             level_1=levels.level_1.nominal,
+            iq_angle=cast("float", levels.iq_angle),
             min_gap=[point.min_gap for point in points],
             detuning_span=[point.detuning_span for point in points],
             path=self.parameters[target].get("data_folder"),

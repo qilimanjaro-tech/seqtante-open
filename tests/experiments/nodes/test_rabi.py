@@ -41,6 +41,7 @@ Q1 = ExperimentTarget.from_str("q1")
 FAKE_PI = 0.42
 FAKE_L0, FAKE_L0_STD = -1.5, 0.03
 FAKE_L1, FAKE_L1_STD = 1.5, 0.04
+FAKE_IQ_ANGLE = -0.9
 
 
 class FakeRabiPlatform(ExecutingPlatform):
@@ -64,6 +65,7 @@ class FakeRabiModel:
     pi_amplitude = FAKE_PI
     pi_amplitude_std = 0.01
     level_std = FAKE_L0_STD
+    iq_angle = FAKE_IQ_ANGLE
     amplitudes = np.linspace(0.0, 0.8, 21)  # the swept window; FAKE_PI sits inside it
     events: ClassVar[list[str]] = []
 
@@ -168,6 +170,7 @@ def test_readout_levels_analysis_writes_levels_onto_the_point(monkeypatch):
     assert levels.level_0.std == pytest.approx(FAKE_L0_STD)
     assert levels.level_1.nominal == pytest.approx(FAKE_L1)
     assert levels.level_1.std == pytest.approx(FAKE_L1_STD)
+    assert levels.iq_angle == pytest.approx(FAKE_IQ_ANGLE)  # the angle the fit rotated the IQ data by
 
 
 def test_pi_amplitude_analysis_writes_into_the_named_pulse(monkeypatch):

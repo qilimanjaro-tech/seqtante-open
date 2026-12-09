@@ -55,6 +55,7 @@ FAR_SIDE = (0.4, 0.2)
 FAR_SIDE_LO = 7.2e9
 LEVEL_0 = 0.0
 LEVEL_1 = 1.0
+IQ_ANGLE = -0.9
 THRESHOLD = 0.25
 RESET_PULSE = "readout-reset"
 READOUT_PULSE = "readout-far_side"
@@ -108,12 +109,13 @@ class FakeLandauZenerFit:
     saves: ClassVar[int] = 0
     score = SCORE
 
-    def __init__(self, measurement_id, target, level_0, level_1, min_gap, detuning_span, path=None):
+    def __init__(self, measurement_id, target, level_0, level_1, iq_angle, min_gap, detuning_span, path=None):
         type(self).last = {
             "measurement_id": measurement_id,
             "target": target,
             "level_0": level_0,
             "level_1": level_1,
+            "iq_angle": iq_angle,
             "min_gap": list(min_gap),
             "detuning_span": list(detuning_span),
         }
@@ -129,7 +131,11 @@ class FakeLandauZenerFit:
 
 
 def _point(
-    flux: tuple[float, float], levels_pulse: str, level_1: float = LEVEL_1, readout_lo: float = READOUT_LO
+    flux: tuple[float, float],
+    levels_pulse: str,
+    level_1: float = LEVEL_1,
+    readout_lo: float = READOUT_LO,
+    iq_angle: float | None = IQ_ANGLE,
 ) -> OperatingPoint:
     return OperatingPoint(
         flux=Flux(z=flux[0], x=flux[1]),
@@ -142,6 +148,7 @@ def _point(
                 pulse=levels_pulse,
                 level_0=Measured(nominal=LEVEL_0, std=0.0),
                 level_1=Measured(nominal=level_1, std=0.0),
+                iq_angle=iq_angle,
             ),
         ),
     )
@@ -158,11 +165,12 @@ def _calibration(
     simulated_points: list | None = SIMULATED_POINTS,
     level_1: float = LEVEL_1,
     section_readout_point: str | None = None,
+    iq_angle: float | None = IQ_ANGLE,
 ) -> Calibration:
     """The reset point idles and resets; ``far_side``, past every row's z_end, reads out with its own levels.
 
-    ``readout_levels_pulse`` and ``level_1`` are ``far_side``'s; ``reset`` keeps levels for its own pulse
-    with |1> at 0.5, so a test can tell which point's levels normalised the signal.
+    ``readout_levels_pulse``, ``level_1`` and ``iq_angle`` are ``far_side``'s; ``reset`` keeps levels for its
+    own pulse with |1> at 0.5, so a test can tell which point's levels normalised the signal.
     """
     calibration = Calibration()
     # The run needs a DC crosstalk matrix to set the slow flux (separate from the AC one on the fast lines).
@@ -180,7 +188,9 @@ def _calibration(
                 "q1": {
                     "reset": _point(IDLE, RESET_PULSE, RESET_LEVEL_1),
                     "sweet_spot": _point(SWEET_SPOT, "readout-sweet_spot"),
-                    "far_side": _point(FAR_SIDE, readout_levels_pulse, level_1, readout_lo=FAR_SIDE_LO),
+                    "far_side": _point(
+                        FAR_SIDE, readout_levels_pulse, level_1, readout_lo=FAR_SIDE_LO, iq_angle=iq_angle
+                    ),
                 },
             },
             experiments={
@@ -287,6 +297,7 @@ def test_sweeps_each_phi_x_row_over_the_ramp_durations_and_reports_the_score(bui
         "target": "q1",
         "level_0": LEVEL_0,
         "level_1": LEVEL_1,
+        "iq_angle": IQ_ANGLE,
         "min_gap": [0.05, 0.065],
         "detuning_span": [1.9, 1.85],
     }
@@ -405,6 +416,18 @@ def test_refuses_readout_levels_taken_with_a_different_pulse_before_measuring(bu
     assert FakeStreamArray.last is None
     assert FakeLandauZenerFit.last == {}
     assert node.benchmark_results == ()
+
+
+def test_refuses_readout_levels_without_an_iq_angle_before_measuring(builds):
+    """Levels written before the angle was stored can't be matched to the signal's frame."""
+    platform = LandauZenerPlatform()
+    node = _make(_calibration(iq_angle=None), platform)
+
+    failed = node.run({})
+
+    assert failed == ["q1"]
+    assert platform.executions == 0
+    assert FakeStreamArray.last is None
 
 
 def test_refuses_equal_readout_levels_before_measuring(builds):

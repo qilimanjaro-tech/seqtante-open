@@ -72,13 +72,14 @@ RABI_DEFAULTS: Mapping[str, Any] = {
 
 @dataclass(frozen=True)
 class RabiFitted:
-    """What ``analyze`` hands ``apply``: the pi amplitude and the two readout levels (with uncertainty)."""
+    """What ``analyze`` hands ``apply``: the pi amplitude, the two readout levels (with uncertainty), their IQ angle."""
 
     pi_amplitude: float
     level_0: float
     level_0_std: float
     level_1: float
     level_1_std: float
+    iq_angle: float
 
 
 class RabiNode(FixedFluxNode[RabiFitted]):
@@ -187,6 +188,7 @@ class RabiNode(FixedFluxNode[RabiFitted]):
             level_0_std=level_0_std,
             level_1=level_1,
             level_1_std=level_1_std,
+            iq_angle=model.iq_angle,
         )
         return AnalysisResult(fitted=fitted, plots=(plot,) if plot else ())
 
@@ -211,12 +213,13 @@ class RabiNode(FixedFluxNode[RabiFitted]):
                 self._apply_pi_amplitude(target, result.fitted)
 
     def _apply_readout_levels(self, target: Target, fitted: RabiFitted) -> None:
-        """Write the |0>/|1> levels onto the target's operating point, tagged with the readout pulse."""
+        """Write the |0>/|1> levels onto the target's operating point, tagged with the readout pulse and IQ angle."""
         operating_point = self._operating_point(target)
         operating_point.readout.levels = ReadoutLevels(
             pulse=self._pulse(target, Role.readout, "readout"),
             level_0=Measured(nominal=fitted.level_0, std=fitted.level_0_std),
             level_1=Measured(nominal=fitted.level_1, std=fitted.level_1_std),
+            iq_angle=fitted.iq_angle,
         )
 
     def _apply_pi_amplitude(self, target: Target, fitted: RabiFitted) -> None:

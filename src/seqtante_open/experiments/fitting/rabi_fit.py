@@ -47,7 +47,8 @@ class RabiAmplitudeModel(FittingClass[_RabiResults]):
       period on (|1>, ``offset - amplitude``), whatever amplitude the window starts at. Each carries the
       uncertainty propagated from the fitted ``offset`` and ``amplitude``, NaN when lmfit cannot estimate
       the covariance. The levels fold in thermal population and readout SNR, an accepted caveat until
-      single-shot readout calibration exists (QHC-1806).
+      single-shot readout calibration exists (QHC-1806). They are projections on the axis
+      ``rotate_iq`` picked, at :attr:`iq_angle` rad; a signal normalised with them must be rotated by it.
     - the **pi amplitude** is the first excited extremum, ``pi / angular_frequency`` (NaN for no
       oscillation), with its propagated uncertainty. It may lie outside the swept window when the sweep
       stops short of it; the node rejects that.
@@ -66,7 +67,9 @@ class RabiAmplitudeModel(FittingClass[_RabiResults]):
         xarr = self.get_xarray()
         amplitude_coord = xarr[xarr.dims[0]]
         self.amplitudes = np.asarray(amplitude_coord.data, dtype=float)
-        self.signal = np.real(self.rotate_iq(xarr.to_numpy()))
+        iq = xarr.to_numpy()
+        self.iq_angle = self.principal_iq_angle(iq)
+        self.signal = np.real(self.rotate_iq(iq, self.iq_angle))
 
     def fit(self) -> _RabiResults:
         """Fit the cosine with its phase fixed at zero drive and derive the pi amplitude and the two readout levels."""
