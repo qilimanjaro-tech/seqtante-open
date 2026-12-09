@@ -62,6 +62,10 @@ class TestRabiAmplitudeModel(FittingTestCase):
         first = fitted.signal[0]
         assert abs(first - level_0) < abs(first - level_1)
 
+    def test_iq_angle_is_the_axis_the_levels_are_projected_on(self, fitted) -> None:
+        """``as_iq`` places the signal at 0.7 rad; the levels are projections on that axis."""
+        assert fitted.iq_angle == pytest.approx(0.7, abs=0.02)
+
     def test_save_fitting(self, environment, fitted) -> None:
         """``save_fitting`` writes the pi amplitude and the fit R² under their QHC-1497 keys, once."""
         environment.add_fitting.reset_mock()

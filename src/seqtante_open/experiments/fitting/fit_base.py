@@ -279,7 +279,7 @@ class FittingClass(ABC, Generic[ResultsT]):
 
     # ------------------- Utils Block -------------------
     @staticmethod
-    def rotate_iq(arr: np.ndarray):
+    def rotate_iq(arr: np.ndarray, angle: float | None = None):
         """
         Function to rotate the I vs Q matrix to synthesized the data obtained
         into a single dimension (Real component)
@@ -287,18 +287,25 @@ class FittingClass(ABC, Generic[ResultsT]):
 
         Args:
             arr (np.array(float)): array of complex numbers corresponding to IQ signal
+            angle (float | None): rotation in rad; None rotates by :meth:`principal_iq_angle` of ``arr``.
 
         Returns:
             np.array(float): rotated values
         """
+        if angle is None:
+            angle = FittingClass.principal_iq_angle(arr)
+        return arr * np.exp(-1j * angle)
+
+    @staticmethod
+    def principal_iq_angle(arr: np.ndarray) -> float:
+        """The angle, in rad, of the principal axis of the IQ points ``arr``, its sign pinned to positive I."""
         cov = np.cov(arr.real, arr.imag)
         # eigh, not eig: cov is symmetric, and eig returns complex eigenpairs on numpy >= 2.5.
         w, v = np.linalg.eigh(cov)
         principal = v[:, np.argmax(w)]
         if principal[0] < 0:  # the eigenvector sign is arbitrary, pin it
             principal = -principal
-        angle = np.arctan2(principal[1], principal[0])
-        return arr * np.exp(-1j * angle)
+        return float(np.arctan2(principal[1], principal[0]))
 
     @staticmethod
     def wrap_pi(angle: float) -> float:

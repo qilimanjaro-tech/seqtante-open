@@ -34,6 +34,8 @@ DURATIONS = np.geomspace(5, 400, 25).round()
 MIN_GAP = [0.05, 0.0572, 0.065]
 DETUNING_SPAN = [1.9, 1.887, 1.85]
 NOISE = 0.01
+#: The angle :func:`as_iq` places the signal at, which the readout levels were taken in.
+IQ_ANGLE = 0.7
 
 
 def make_landau_zener_data(rng: np.random.Generator, *, sigma: float = NOISE) -> tuple[np.ndarray, dict]:
@@ -42,7 +44,7 @@ def make_landau_zener_data(rng: np.random.Generator, *, sigma: float = NOISE) ->
     The readout levels are 0 and 1, so the rotated signal is the transition probability itself.
     """
     probability = lz.lz_probability(DURATIONS, np.array(MIN_GAP), np.array(DETUNING_SPAN))
-    iq = as_iq(probability, rng, sigma=sigma)  # (phi_x, T, 2): rotated I/Q
+    iq = as_iq(probability, rng, sigma=sigma, angle=IQ_ANGLE)  # (phi_x, T, 2): rotated I/Q
     results = np.concatenate([iq, probability[..., None]], axis=-1)
     loops = {
         lz.PHI_X_LOOP: loop(PHI_X, units="phi_0", bus="fast_flux_x_q1", parameter=lz.PHI_X_LOOP),
@@ -59,6 +61,7 @@ class TestLandauZenerFit(FittingTestCase):
         "target": "q1",
         "level_0": 0.0,
         "level_1": 1.0,
+        "iq_angle": IQ_ANGLE,
         "min_gap": MIN_GAP,
         "detuning_span": DETUNING_SPAN,
     }
@@ -88,6 +91,13 @@ class TestLandauZenerFit(FittingTestCase):
     def test_one_level_and_gap_per_phi_x_is_required(self, environment) -> None:
         with pytest.raises(ValueError, match="3 phi_x were measured, but 2 min_gap"):
             LandauZenerFit(**{**self.INIT, "min_gap": MIN_GAP[:2]})
+
+    def test_rotates_by_the_levels_iq_angle_not_its_own(self, environment) -> None:
+        angle = IQ_ANGLE + 0.1
+        model = LandauZenerFit(**{**self.INIT, "iq_angle": angle})
+        iq = model.array[..., 0] + 1j * model.array[..., 1]
+        # Levels 0 and 1: P' is the projection on the given axis itself.
+        np.testing.assert_allclose(model.transition_probability, np.real(iq * np.exp(-1j * angle)))
 
     def test_equal_readout_levels_cannot_normalise(self, environment) -> None:
         with pytest.raises(ValueError, match="readout levels are equal"):
