@@ -18,7 +18,8 @@ The measured φx-by-T surface is rotated, normalised with the operating point's 
 transition probability ``P'``, and compared with ``P_LZ(T) = exp(-π² Δ² T / Δε)`` for each φx's simulated
 minimum gap Δ and detuning span Δε. The similarity score ``S = 1 - D/D_ref`` is computed three ways
 (``rmse``, ``rmse_excess``, ``shape``); ``rmse`` is the benchmark value. The functions below are the
-score's pieces, kept pure so they can be checked on their own.
+score's pieces, kept pure so they can be checked on their own, except ``phi_x_colors`` and
+``log_axis_ticks``, which only serve the plot.
 """
 
 from __future__ import annotations
@@ -49,11 +50,13 @@ _DRAW_CHUNK = 2_000
 #: The sequential scale the φx are coloured on; its light end is cut, as it is unreadable on white.
 _PHI_X_COLORSCALE = "Plasma"
 _PHI_X_COLOR_RANGE = (0.0, 0.8)
-#: Up to this many ramp durations label the log axis themselves; more would overlap, so 1-2-5 values do.
-_MAX_DURATION_TICKS = 12
+#: The most labels a log axis gets; more would overlap.
+_MAX_LOG_TICKS = 12
 #: The theory curve is drawn on this many durations, log-spaced over the measured range, to be smooth.
 _THEORY_PLOT_POINTS = 200
 _LEGEND_KEY_COLOR = "grey"
+_MEASURED_MARKER = {"symbol": "square", "size": 8}
+_THEORY_LINE_WIDTH = 1.5
 
 #: The decay fit's free parameters (floor, amplitude, τ); T₀ is fixed at the shortest duration.
 _DECAY_PARAMETERS = 3
@@ -151,17 +154,26 @@ def phi_x_colors(count: int) -> list[str]:
 
 
 def log_axis_ticks(values: np.ndarray) -> list[float]:
-    """Where to label a log axis over ``values``, with full numbers rather than leading digits.
+    """Where to label a log axis over ``values``, with full numbers rather than leading digits, at most 12.
 
-    The values themselves when there are few enough to fit; otherwise the 1-2-5 values within their range,
-    or the values again when that range holds fewer than two of them.
+    The values themselves when there are few enough. Otherwise the 1-2-5 values within their range, or
+    the powers of ten when those are too many; when neither gives two to twelve labels, every k-th value.
+
+    Raises:
+        ValueError: if a value is not positive, which a log axis cannot show.
     """
-    if len(values) <= _MAX_DURATION_TICKS:
-        return [float(v) for v in values]
-    low, high = float(np.min(values)), float(np.max(values))
+    values = np.asarray(values, dtype=float)
+    if np.any(values <= 0):
+        raise ValueError(f"a log axis needs positive values, got {values.min()}")
+    if values.size <= _MAX_LOG_TICKS:
+        return values.tolist()
+    low, high = float(values.min()), float(values.max())
     decades = range(math.floor(math.log10(low)), math.floor(math.log10(high)) + 1)
-    ticks = [m * 10.0**d for d in decades for m in (1, 2, 5) if low <= m * 10.0**d <= high]
-    return ticks if len(ticks) >= 2 else [float(v) for v in values]
+    for mantissas in ((1, 2, 5), (1,)):
+        ticks = [m * 10.0**d for d in decades for m in mantissas if low <= m * 10.0**d <= high]
+        if 2 <= len(ticks) <= _MAX_LOG_TICKS:
+            return ticks
+    return values[:: math.ceil(values.size / _MAX_LOG_TICKS)].tolist()
 
 
 @dataclass(frozen=True)
@@ -367,14 +379,18 @@ class LandauZenerFit(FittingClass[_LandauZenerResults]):
         smooth_theory = lz_probability(smooth_durations, self.min_gap, self.detuning_span)
         for k, (phi_x, color) in enumerate(zip(self.phi_x, phi_x_colors(len(self.phi_x)), strict=True)):
             group = f"phi_x_{k}"
+            # The report shows the gap ratio per φx (ADR-0012) through this legend.
+            label = f"{phi_x:.4g}"
+            if has_results and math.isfinite(self.results["gap_ratio"][k]):
+                label += f" ({self.results['gap_ratio'][k]:.3f})"
             fig.add_trace(
                 go.Scatter(
                     x=self.durations,
                     y=self.transition_probability[k],
                     mode="markers",
-                    name=f"φx = {phi_x:.4g}",
+                    name=label,
                     legendgroup=group,
-                    marker={"color": color, "symbol": "square", "size": 8},
+                    marker={**_MEASURED_MARKER, "color": color},
                 )
             )
             fig.add_trace(
@@ -385,7 +401,7 @@ class LandauZenerFit(FittingClass[_LandauZenerResults]):
                     name=f"theory, φx = {phi_x:.4g}",
                     legendgroup=group,
                     showlegend=False,
-                    line={"color": color, "width": 1.5},
+                    line={"color": color, "width": _THEORY_LINE_WIDTH},
                 )
             )
         # Legend-only entries saying what the two kinds of trace are.
@@ -395,11 +411,17 @@ class LandauZenerFit(FittingClass[_LandauZenerResults]):
                 y=[None],
                 mode="markers",
                 name="measured",
-                marker={"color": _LEGEND_KEY_COLOR, "symbol": "square", "size": 8},
+                marker={**_MEASURED_MARKER, "color": _LEGEND_KEY_COLOR},
             )
         )
         fig.add_trace(
-            go.Scatter(x=[None], y=[None], mode="lines", name="theory", line={"color": _LEGEND_KEY_COLOR, "width": 1.5})
+            go.Scatter(
+                x=[None],
+                y=[None],
+                mode="lines",
+                name="theory",
+                line={"color": _LEGEND_KEY_COLOR, "width": _THEORY_LINE_WIDTH},
+            )
         )
         ticks = log_axis_ticks(self.durations)
         title = f"Landau-Zener {self.target}, ID: {self.id}"
@@ -418,6 +440,17 @@ class LandauZenerFit(FittingClass[_LandauZenerResults]):
                 "ticktext": [f"{tick:g}" for tick in ticks],
             },
             yaxis_title="Transition probability",
-            legend={"orientation": "h", "x": 0, "xanchor": "left", "y": -0.18, "yanchor": "top"},
+            legend={
+                # Title above the entries, so they start at the left edge instead of after it.
+                "title": {"text": "φx (gap ratio)" if has_results else "φx", "side": "top", "font": {"size": 12}},
+                "font": {"size": 10},
+                # Each φx is its own legend group; without this, every group adds a gap between rows.
+                "tracegroupgap": 0,
+                "orientation": "h",
+                "x": 0,
+                "xanchor": "left",
+                "y": -0.18,
+                "yanchor": "top",
+            },
         )
         return self.save_plot(fig, title=f"landau_zener_{self.target} ID {self.id}")
