@@ -19,9 +19,11 @@ S is close to 1. The score's pieces are checked on their own below: the weights,
 decay fit and the noise estimate.
 """
 
+import copy
 import math
 
 import numpy as np
+import plotly.graph_objects as go
 import pytest
 
 from seqtante_open.experiments.fitting import landau_zener_fit as lz
@@ -38,17 +40,25 @@ NOISE = 0.01
 IQ_ANGLE = 0.7
 
 
-def make_landau_zener_data(rng: np.random.Generator, *, sigma: float = NOISE) -> tuple[np.ndarray, dict]:
+def make_landau_zener_data(
+    rng: np.random.Generator,
+    *,
+    sigma: float = NOISE,
+    phi_x: np.ndarray = PHI_X,
+    durations: np.ndarray = DURATIONS,
+    min_gap: list[float] = MIN_GAP,
+    detuning_span: list[float] = DETUNING_SPAN,
+) -> tuple[np.ndarray, dict]:
     """The theory surface with noise, as the LZ stream writes it: ``[I, Q, threshold]`` per (phi_x, T).
 
     The readout levels are 0 and 1, so the rotated signal is the transition probability itself.
     """
-    probability = lz.lz_probability(DURATIONS, np.array(MIN_GAP), np.array(DETUNING_SPAN))
+    probability = lz.lz_probability(durations, np.array(min_gap), np.array(detuning_span))
     iq = as_iq(probability, rng, sigma=sigma, angle=IQ_ANGLE)  # (phi_x, T, 2): rotated I/Q
     results = np.concatenate([iq, probability[..., None]], axis=-1)
     loops = {
-        lz.PHI_X_LOOP: loop(PHI_X, units="phi_0", bus="fast_flux_x_q1", parameter=lz.PHI_X_LOOP),
-        lz.DURATION_LOOP: loop(DURATIONS, units="ns", bus="fast_flux_z_q1", parameter=lz.DURATION_LOOP),
+        lz.PHI_X_LOOP: loop(phi_x, units="phi_0", bus="fast_flux_x_q1", parameter=lz.PHI_X_LOOP),
+        lz.DURATION_LOOP: loop(durations, units="ns", bus="fast_flux_z_q1", parameter=lz.DURATION_LOOP),
     }
     return results, loops
 
@@ -74,6 +84,78 @@ class TestLandauZenerFit(FittingTestCase):
         "results.gap_ratio": lambda ratios: np.allclose(ratios, 1.0, atol=0.05),
     }
     PLOTS = ["landau_zener_q1 ID 1.png"]
+
+    @staticmethod
+    def _figure(fitted, monkeypatch) -> go.Figure:
+        figures = []
+        monkeypatch.setattr(fitted, "save_plot", lambda fig, title: figures.append(fig))
+        fitted.plot()
+        return figures[0]
+
+    def test_plot_draws_each_phi_x_in_one_colour(self, fitted, monkeypatch) -> None:
+        """A φx's markers and theory line share a colour and a legend group, and no two φx share either."""
+        fig = self._figure(fitted, monkeypatch)
+        markers = [trace for trace in fig.data if trace.mode == "markers" and trace.legendgroup]
+        lines = [trace for trace in fig.data if trace.mode == "lines" and trace.legendgroup]
+        assert [m.marker.color for m in markers] == [line.line.color for line in lines]
+        assert [m.legendgroup for m in markers] == [line.legendgroup for line in lines]
+        assert len({m.marker.color for m in markers}) == len({m.legendgroup for m in markers}) == len(fitted.phi_x)
+
+    def test_plot_legend_gives_each_phi_x_its_gap_ratio_and_names_the_two_kinds_of_trace(
+        self, fitted, monkeypatch
+    ) -> None:
+        """The report shows the gap ratio per φx (ADR-0012) through the legend."""
+        fig = self._figure(fitted, monkeypatch)
+        assert fig.layout.legend.title.text == "φx (gap ratio)"
+        in_legend = [trace.name for trace in fig.data if trace.showlegend is not False]
+        phi_x = [
+            f"{phi:.4g} ({ratio:.3f})" for phi, ratio in zip(fitted.phi_x, fitted.results["gap_ratio"], strict=True)
+        ]
+        assert in_legend == [*phi_x, "measured", "theory"]
+
+    def test_plot_before_the_fit_has_no_gap_ratio_to_show(self, fit_obj, monkeypatch) -> None:
+        fig = self._figure(fit_obj, monkeypatch)
+        assert fig.layout.legend.title.text == "φx"
+        assert [trace.name for trace in fig.data if trace.legendgroup and trace.mode == "markers"] == [
+            f"{phi:.4g}" for phi in fit_obj.phi_x
+        ]
+
+    def test_plot_of_many_phi_x_on_a_short_grid(self, environment, monkeypatch) -> None:
+        """11 φx never share a colour, and 7 durations label the axis themselves."""
+        phi_x, durations = np.linspace(0.15, 0.35, 11), np.array([5.0, 10, 20, 40, 80, 160, 320])
+        min_gap, detuning_span = list(np.linspace(0.05, 0.065, 11)), [1.9] * 11
+        results, loops = make_landau_zener_data(
+            np.random.default_rng(0), phi_x=phi_x, durations=durations, min_gap=min_gap, detuning_span=detuning_span
+        )
+        measurement = copy.copy(environment.load_entry_by_id.return_value)
+        measurement.load_h5 = measurement.load_old_h5 = lambda: (results, loops)
+        measurement.data_shape = results.shape
+        monkeypatch.setattr(environment.load_entry_by_id, "return_value", measurement)
+        model = LandauZenerFit(**{**self.INIT, "min_gap": min_gap, "detuning_span": detuning_span})
+        model.fit()
+
+        fig = self._figure(model, monkeypatch)
+
+        assert len({trace.marker.color for trace in fig.data if trace.legendgroup and trace.mode == "markers"}) == 11
+        assert list(fig.layout.xaxis.tickvals) == list(durations)
+
+    def test_plot_draws_the_theory_smoother_than_the_measurement(self, fitted, monkeypatch) -> None:
+        """The theory line spans the measured durations on a finer grid, and matches the stored theory on it."""
+        line = next(trace for trace in self._figure(fitted, monkeypatch).data if trace.mode == "lines")
+        assert len(line.x) > len(fitted.durations)
+        assert (line.x[0], line.x[-1]) == pytest.approx((fitted.durations[0], fitted.durations[-1]))
+        np.testing.assert_allclose(np.interp(fitted.durations, line.x, line.y), fitted.theory[0], atol=0.01)
+
+    def test_plot_title_puts_the_scores_on_a_second_smaller_line(self, fitted, monkeypatch) -> None:
+        heading, scores = self._figure(fitted, monkeypatch).layout.title.text.split("<br>")
+        assert heading == "Landau-Zener q1, ID: 1"
+        assert scores.startswith("<sup>S_rmse = ") and scores.endswith("</sup>")
+
+    def test_plot_labels_the_log_axis_with_full_values(self, fitted, monkeypatch) -> None:
+        """25 durations are too many to label, so the 1-2-5 values in their range are."""
+        xaxis = self._figure(fitted, monkeypatch).layout.xaxis
+        assert list(xaxis.ticktext) == ["5", "10", "20", "50", "100", "200"]  # DURATIONS span 5-400 ns
+        assert list(xaxis.tickvals) == [5, 10, 20, 50, 100, 200]
 
     def test_save_fitting(self, environment, fitted) -> None:
         """The database keys are ``score_s`` (the benchmark S) and ``rmse`` (its distance D), as Natàlia decided."""
@@ -212,3 +294,21 @@ def test_an_unresolved_decay_keeps_its_fit_residuals():
 def test_the_successive_scatter_estimates_white_noise():
     noise = np.random.default_rng(3).normal(0, 0.05, 20_000)
     assert math.sqrt(lz.successive_scatter(noise)) == pytest.approx(0.05, rel=0.03)
+
+
+def test_log_axis_ticks_are_the_durations_when_few() -> None:
+    assert lz.log_axis_ticks(np.array([5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0])) == [5, 10, 20, 40, 80, 160, 320]
+
+
+def test_log_axis_ticks_take_every_kth_value_when_the_range_holds_one_tick() -> None:
+    values = np.linspace(6.0, 9.0, 13)
+    assert lz.log_axis_ticks(values) == list(values[::2])
+
+
+def test_log_axis_ticks_take_powers_of_ten_when_1_2_5_values_are_too_many() -> None:
+    assert lz.log_axis_ticks(np.geomspace(3, 1e6, 30)) == [10, 100, 1e3, 1e4, 1e5, 1e6]
+
+
+def test_log_axis_ticks_refuse_values_a_log_axis_cannot_show() -> None:
+    with pytest.raises(ValueError, match=r"positive values, got 0\.0"):
+        lz.log_axis_ticks(np.array([0.0, 5.0, 10.0]))
