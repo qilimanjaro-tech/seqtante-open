@@ -140,7 +140,7 @@ class T2Node(FixedFluxNode[None]):
         pi_half = self._param(target, "drive_pi_half_pulse")
         if pi_half is None:
             return self._require_pulse(target, Role.drive, "pi"), None
-        return None, self._require_stored_pulse(target, Role.drive, pi_half)
+        return None, self._require_stored_pulse(target, Role.drive, pi_half, "the step's drive_pi_half_pulse names it")
 
     def analyze(self, target: Target, measurements: list[int]) -> AnalysisResult[None]:
         """Fit the oscillation, check it, save ``t2``/``fit_r2``, plot, and report T2 and its uncertainty in us; read-only.

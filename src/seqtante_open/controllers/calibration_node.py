@@ -440,10 +440,14 @@ class CalibrationNode(ABC, Generic[ResultT]):
         Raises:
             ValueError: if the pulse is not in ``Calibration.waveforms``.
         """
-        return self._require_stored_pulse(target, role, self._pulse(target, role, purpose, point))
+        return self._require_stored_pulse(
+            target, role, self._pulse(target, role, purpose, point), "it comes with the manual calibration"
+        )
 
-    def _require_stored_pulse(self, target: Target, role: Role, name: str) -> str:
+    def _require_stored_pulse(self, target: Target, role: Role, name: str, origin: str) -> str:
         """``name``, checked to be stored on ``target``'s ``role`` bus.
+
+        ``origin`` ends the error message, saying where the name comes from.
 
         Raises:
             ValueError: if the pulse is not in ``Calibration.waveforms``.
@@ -452,7 +456,7 @@ class CalibrationNode(ABC, Generic[ResultT]):
         if not self.context.calibration.has_waveform(bus, name):
             raise ValueError(
                 f"{target}: {self.experiment} needs the '{name}' pulse on {bus}, which is not in "
-                "Calibration.waveforms; it comes with the manual calibration"
+                f"Calibration.waveforms; {origin}"
             )
         return name
 
