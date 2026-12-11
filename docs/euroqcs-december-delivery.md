@@ -17,7 +17,7 @@ Goal: Seqtante-Open runs the EuroQCS 1q calibration tree unattended. That means 
 | D7 | Results go to the operating point by default, and to a section only when the tree says so. | 0001 |
 | D8 | Rabi at the reset point writes the readout levels, with the name of the readout pulse it played; a consumer playing another readout pulse refuses them. Known caveat: they fold in thermal population and SNR. Accepted until a single-shot readout calibration exists. | 0001 |
 | D9 | **Changed.** The EuroQCS tree has two points, `sweet_spot` and `reset`; the qubit is read out at the reset point, so a separate `readout` point would duplicate it. | 0001 |
-| D10 | **Settled.** Sweet-spot recalibration stores the measured flux bias and leaves the crosstalk offset untouched. | 0001, 0011 |
+| D10 | **Settled.** Sweet-spot recalibration stores the measured flux bias and leaves the crosstalk offset untouched. *(Amended 2026-12-11, QHC-2009: the default; a tree can choose to correct the z offset instead.)* | 0001, 0011 |
 | D11 | AC crosstalk and predistortion stored at device level. | 0001 |
 | D12 | **Clarified.** The in-memory platform is changed, but the runcard is never saved from a run; temporary settings are restored by the node. | 0001, 0004 |
 | D13 | The node applies the operating point by default; an experiment can opt out and call the same helper itself. | 0004 |
@@ -122,7 +122,7 @@ Sizes are first guesses (S ≈ 1–2 days, M ≈ 3–5, L ≈ 1–2 weeks) and s
 | 4 | Graph: edges from `after` via `add_dependency`, per-pipeline failure skipping per target, dependencies on unselected pipelines read from the calibration file | M | 3 | QHC-1800 |
 | 5 | `CalibrationNode` base: `NODE_REGISTRY` with legacy support, run context (one `Calibration`, `--calibration_path`), operating-point helper with LO placement, restore context manager, execute/analyze/apply, analysis error, benchmark results and verdicts | L | 2 | QHC-1802 |
 | 6 | First slice: T1 at the sweet spot as a node, with call-assertion test | M | 4, 5 | QHC-1803 |
-| 7 | `two_tone_vs_flux` as a `FluxSweepNode` (`sweet_spot_flux`, stores the measured flux, ADR-0011) | M | 5 | QHC-1804 |
+| 7 | `two_tone_vs_flux` as a `FluxSweepNode` (`sweet_spot_flux`, stores the measured flux, or the z offset with `apply_to: crosstalk_offset`, ADR-0011) | M | 5 | QHC-1804 |
 | 8 | `two_tone` at fixed flux (`lorentzian_peak`, sweet-spot drive IF) | S | 5 | QHC-1805 |
 | 9 | `reset_point_search` experiment, porting the calibration script: a `FixedFluxNode` whose `execute_node` loops two-tone measurement and a pure fit, records every move's measurement id, and leaves writing to `apply` | M | 8 | QHC-1807 |
 | 10 | `rabi` node with `readout_levels` and `pi_amplitude` analyses | M | 5 | QHC-1806 |
@@ -169,7 +169,7 @@ None blocks the approval. Each has one owner, a date it is needed by and the tas
 | Pulse naming convention in `Calibration.waveforms` and the section format (task 1), agreed with the qili-experiments and qili-runtime developers *(settled by ADR-0008)* | Juanjo Martinez | 4 Nov | Task 2, and so the whole critical path |
 | Calibration-file contract (D3): Natàlia Padilla signs off that ADR-0001's shape — the operating-point / calibration-file format qili-experiments and qili-runtime read — is the one to code against (her earlier design-page agreement was on the superseded "Proposed shape" with readout settings on the point) | Natàlia Padilla | 4 Nov | Task 2 (calibration-file model), and task 15 which codes against it |
 | O1: may an operating point park neighbours' fluxes, such as the couplers around q4? *(settled by ADR-0010)* | Gonzalo Troncoso | 5 Nov | Task 2 (operating-point model) |
-| D10: does sweet-spot recalibration correct the crosstalk offset rather than store the absolute flux? *(settled by ADR-0011: it stores the measured flux)* | Gonzalo Troncoso | 9 Nov | Task 7 (`sweet_spot_flux` writes the offset) and task 9 (whether the search writes an absolute `flux.z`, as the script does, or one relative to the corrected offset) |
+| D10: does sweet-spot recalibration correct the crosstalk offset rather than store the absolute flux? *(settled by ADR-0011: it stores the measured flux; since QHC-2009 the tree can choose the z offset)* | Gonzalo Troncoso | 9 Nov | Task 7 (`sweet_spot_flux` writes the offset) and task 9 (whether the search writes an absolute `flux.z`, as the script does, or one relative to the corrected offset) |
 | O2: where the Landau-Zener theory curve comes from *(settled 2026-11-27 by ADR-0012)* | Ameer Azzam | 12 Nov | Task 11 verdict; "Not evaluated" if unanswered |
 | O3: which number measures Landau-Zener agreement with theory *(settled 2026-11-27 by ADR-0012)* | Ameer Azzam | 12 Nov | Task 11 verdict; "Not evaluated" if unanswered |
 | Whether to rename "calibration tree" to something operators find more descriptive | Juanjo Martinez | 12 Nov | Task 13 (the EuroQCS tree file operators review) |

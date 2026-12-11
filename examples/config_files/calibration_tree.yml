@@ -57,6 +57,7 @@ pipelines:
         operating_point: sweet_spot
         flux_axis: z
         flux_sweep: [-0.02, 0.02, 11]  # offsets from the operating point's z flux, phi_0
+        apply_to: crosstalk_offset  # moves the z offset so z = 0.5 is the sweet spot; default operating_point
       two_tone_sweet_spot:
         experiment: two_tone
         analysis: lorentzian_peak
