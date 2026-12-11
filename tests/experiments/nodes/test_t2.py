@@ -125,6 +125,8 @@ def _calibration() -> Calibration:
     calibration = Calibration()
     calibration.add_waveform(bus="readout_q1", name="readout-sweet_spot", waveform=Square(amplitude=1.0, duration=1000))
     calibration.add_waveform(bus="readout_q1", name="readout-reset", waveform=Square(amplitude=1.0, duration=1000))
+    calibration.add_waveform(bus="drive_q1", name="pi-sweet_spot", waveform=Square(amplitude=0.5, duration=40))
+    calibration.add_waveform(bus="drive_q1", name="pi-reset", waveform=Square(amplitude=0.5, duration=40))
     calibration.crosstalk_matrix = identity_crosstalk()
     write_calibration_file(
         calibration,
@@ -209,6 +211,9 @@ def test_builds_the_qili_sweep_at_the_point_sets_the_hardware_and_scores_the_ben
     assert built["relax_duration"] == 50_000
     np.testing.assert_array_equal(built["idle_duration_sweep"], np.rint(np.linspace(*IDLE_SWEEP)).astype(int))
     assert built["readout_pulse_key"] == "readout-sweet_spot"
+    # The pi pulse, which t2_ramsey plays at half amplitude.
+    assert built["drive_pulse_key"] == "pi-sweet_spot"
+    assert built["drive_pi_half_pulse_key"] is None
     # The node set the operating point's hardware itself (snapshotted before the run restored it):
     # drive/readout LOs, readout attenuation, drive power, and the R&S IQ modulation and RF output.
     snap = platform.values_at_execute
@@ -292,24 +297,49 @@ def test_a_step_naming_a_point_builds_and_runs_there_not_at_the_section_s(monkey
     assert platform.values_at_execute["drive_q1", Parameter.LO_FREQUENCY] == int(3e9)
 
 
-def test_a_stored_pi_half_pulse_fails_the_target_before_any_hardware_is_set(monkeypatch):
-    """t2_ramsey would play a stored pi_half pulse over half the pi pulse, and rabi recalibrates only the pi pulse."""
+def test_a_stored_pi_half_pulse_is_not_played(monkeypatch):
+    """rabi recalibrates only the pi pulse, so t2 plays it at half amplitude over a stored pi_half pulse."""
     built = _patch(monkeypatch)
     calibration = _calibration()
-    calibration.add_waveform(bus="drive_q1", name="pi_half-sweet_spot", waveform=Square(amplitude=0.5, duration=40))
+    calibration.add_waveform(bus="drive_q1", name="pi_half-sweet_spot", waveform=Square(amplitude=0.25, duration=40))
     node, _ = _make(calibration, THRESHOLDS)
+
+    assert node.run({}) == []
+
+    assert built["drive_pulse_key"] == "pi-sweet_spot"
+    assert built["drive_pi_half_pulse_key"] is None
+
+
+def test_the_step_s_drive_pulse_is_played_at_half_amplitude(monkeypatch):
+    built = _patch(monkeypatch)
+    calibration = _calibration()
+    calibration.add_waveform(bus="drive_q1", name="drag", waveform=Square(amplitude=0.5, duration=60))
+    node, _ = _make(calibration, THRESHOLDS, pulses={"drive": "drag"})
+
+    assert node.run({}) == []
+
+    assert built["drive_pulse_key"] == "drag"
+
+
+def test_a_named_pi_half_pulse_is_played_as_is_instead_of_the_drive_pulse(monkeypatch):
+    built = _patch(monkeypatch)
+    calibration = _calibration()
+    calibration.add_waveform(bus="drive_q1", name="pi_half-sweet_spot", waveform=Square(amplitude=0.25, duration=40))
+    node, _ = _make(calibration, THRESHOLDS, drive_pi_half_pulse="pi_half-sweet_spot", pulses={"drive": "drag"})
+
+    assert node.run({}) == []
+
+    assert built["drive_pi_half_pulse_key"] == "pi_half-sweet_spot"
+    assert built["drive_pulse_key"] is None
+
+
+@pytest.mark.parametrize("params", [{"drive_pi_half_pulse": "pi_half-sweet_spot"}, {"pulses": {"drive": "drag"}}])
+def test_a_drive_pulse_that_is_not_stored_fails_the_target_before_any_hardware_is_set(monkeypatch, params):
+    built = _patch(monkeypatch)
+    node, _ = _make(_calibration(), THRESHOLDS, **params)
 
     assert node.run({}) == ["q1"]
 
     assert built == {}  # the QProgram is never built
     assert node.benchmark_results == ()
     assert FakeT2Fit.events == []
-
-
-def test_a_pi_half_pulse_at_another_point_does_not_fail_the_target(monkeypatch):
-    _patch(monkeypatch)
-    calibration = _calibration()
-    calibration.add_waveform(bus="drive_q1", name="pi_half-reset", waveform=Square(amplitude=0.5, duration=40))
-    node, _ = _make(calibration, THRESHOLDS)
-
-    assert node.run({}) == []
