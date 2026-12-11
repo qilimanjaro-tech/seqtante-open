@@ -42,7 +42,7 @@ class FluxoniumTwoToneFluxModel(FittingClass[SweetSpotResults]):
     Rotates the IQ plane of every flux row onto its signal quadrature, fits a Lorentzian to
     each to get the qubit IF at that flux, then fits a parabola through those IFs. The
     parabola's vertex is the flux sweet spot (:attr:`center`), in the units of the swept flux:
-    the measured bias the sweet-spot operating point stores (ADR-0011). :meth:`plot` renders
+    the measured bias the node's ``apply`` writes (ADR-0011). :meth:`plot` renders
     the rotated map with the per-flux fits, the parabola and the sweet spot.
 
     Rows whose Lorentzian never reaches ``r² >= 0.9`` are dropped, and the parabola is only
