@@ -20,9 +20,11 @@ across a window around the operating point's stored bias, and at every flux the 
 the operating point's stored drive IF. A Lorentzian per flux and a parabola through the qubit IFs give
 the sweet spot as the parabola's vertex (``parabola_vertex``).
 
-``apply`` writes that vertex, as a measured flux bias, into the operating point's flux on the swept loop
-(ADR-0011). It does not touch the crosstalk matrix or its offsets. The fitted ``sweet_spot_flux_<loop>``
-and ``fit_r2`` go to the DB (QHC-1497, QHC-1791).
+``apply`` writes that vertex where the step's ``apply_to`` says (ADR-0011, QHC-2009): by default, as a
+measured flux bias, into the operating point's flux on the swept loop, leaving the crosstalk offsets
+untouched; with ``crosstalk_offset`` (z loop only), into the crosstalk flux offset of the z bus, so the
+theoretical sweet spot z = 0.5 lands on the vertex and every operating point of the qubit moves with it.
+The fitted ``sweet_spot_flux_<loop>`` and ``fit_r2`` go to the DB (QHC-1497, QHC-1791).
 
 The measurement is the shared ``two_tone_vs_flux_saturation`` experiment from ``qili-qprograms``
 (SDK-403), consumed as a dependency, as the ``t1`` node does (QHC-1803).
@@ -54,6 +56,12 @@ if TYPE_CHECKING:
 
 PARABOLA_VERTEX = "parabola_vertex"
 
+#: Where ``apply`` writes the sweet spot (QHC-2009): the operating point's flux, or the crosstalk flux offset.
+APPLY_TO = ("operating_point", "crosstalk_offset")
+
+#: The theoretical z sweet spot, in Φ0, that ``apply_to: crosstalk_offset`` moves onto the measured vertex.
+SWEET_SPOT_Z = 0.5
+
 #: Stream/experiment name the map is stored under.
 _EXPERIMENT_NAME = "two_tone_vs_flux_saturation"
 
@@ -77,6 +85,8 @@ TWO_TONE_VS_FLUX_DEFAULTS: Mapping[str, Any] = {
     "flux_pre_step_duration": None,
     # Minimum R² the parabola through the per-flux qubit IFs must reach to pass the step.
     "min_r2": 0.8,
+    # Where apply writes the sweet spot, one of APPLY_TO.
+    "apply_to": "operating_point",
 }
 
 
@@ -117,8 +127,8 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
         the absolute fluxes (Φ0) and drive IFs (Hz) that were played.
 
         Raises:
-            ValueError: if the target is a coupler, the loop is not ``z``/``x``, or the operating point
-                stores no bias on the swept loop.
+            ValueError: if the target is a coupler, the loop is not ``z``/``x``, ``apply_to`` is not valid
+                (:meth:`_apply_to`), or the operating point stores no bias on the swept loop.
         """
         if not isinstance(target, QubitTarget):
             raise ValueError(
@@ -130,6 +140,7 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
         operating_point = self._operating_point(target)
         fluxes = self._absolute_sweep(target, "flux_sweep", operating_point.flux.on(loop))
         drive_ifs = self._absolute_sweep(target, "drive_if_sweep", operating_point.drive.if_)
+        self._apply_to(target, loop)
 
         platform = self.context.platform
         readout_bus = bus_alias(target, Role.readout)
@@ -220,15 +231,44 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
         return AnalysisResult(fitted=SweetSpotFlux(loop=loop, flux=model.center), plots=(plot,) if plot else ())
 
     def apply(self, target: Target, result: AnalysisResult[SweetSpotFlux]) -> None:
-        """Store the measured sweet-spot bias on the swept loop of the operating point (ADR-0011).
+        """Store the measured sweet spot on the swept loop where the step's ``apply_to`` says (ADR-0011).
 
-        The crosstalk matrix and its offsets are left untouched; no other operating point moves.
+        ``operating_point``: the vertex becomes the operating point's flux on the loop; the crosstalk
+        offsets are left untouched, so no other operating point moves. ``crosstalk_offset`` (z only): the
+        operating point keeps its flux, and :data:`SWEET_SPOT_Z` minus the vertex is added to the z bus's
+        offset, so z = 0.5 lands where the vertex was measured and every operating point of the qubit
+        moves with it (QHC-2009).
         """
         # analyze returns a vertex or raises, so apply always has one; the guard is a type narrow.
         if result.fitted is None:
             return
+        loop = result.fitted.loop
+        if self._apply_to(target, loop) == "crosstalk_offset":
+            # qililab biases with M^-1 (flux - offsets): adding this shift makes z = 0.5 give the vertex's bias.
+            self.crosstalk.add_flux_offset(bus_alias(target, Role.flux, loop), SWEET_SPOT_Z - result.fitted.flux)
+            return
         operating_point = self._operating_point(target)
-        if result.fitted.loop == "z":
+        if loop == "z":
             operating_point.flux.z = result.fitted.flux
         else:
             operating_point.flux.x = result.fitted.flux
+
+    def _apply_to(self, target: Target, loop: Axis) -> str:
+        """The step's ``apply_to``, checked before anything is measured.
+
+        Raises:
+            ValueError: if it is not one of :data:`APPLY_TO`, or it is ``crosstalk_offset`` and the loop is
+                not ``z`` or the z bus is not in the crosstalk matrix.
+        """
+        apply_to = self._param(target, "apply_to")
+        if apply_to not in APPLY_TO:
+            raise ValueError(f"step '{self.name}': {target} apply_to must be one of {APPLY_TO}, not {apply_to!r}")
+        if apply_to == "crosstalk_offset":
+            if loop != "z":
+                raise ValueError(
+                    f"step '{self.name}': {target} apply_to crosstalk_offset needs flux_axis z, not {loop!r}"
+                )
+            flux_bus = bus_alias(target, Role.flux, loop)
+            if flux_bus not in self.context.calibration.crosstalk_matrix.flux_offsets:
+                raise ValueError(f"{target}: apply_to crosstalk_offset needs {flux_bus} in the crosstalk matrix")
+        return apply_to

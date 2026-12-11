@@ -16,8 +16,9 @@
 
 The real three-phase ``run`` drives the node; the QProgram builder, the stream array, the fit and the
 QDAC timing helpers are stubbed, so nothing is measured, fitted or written to disk. The tests assert what
-the node hands ``two_tone_vs_flux_saturation``, what it sets on the platform, and what ``apply`` writes
-into the operating point (ADR-0011: the measured bias, never the crosstalk offset).
+the node hands ``two_tone_vs_flux_saturation``, what it sets on the platform, and what ``apply`` writes:
+the measured bias into the operating point by default, or the crosstalk offset with ``apply_to:
+crosstalk_offset`` (ADR-0011, QHC-2009).
 """
 
 from types import SimpleNamespace
@@ -37,9 +38,11 @@ from qili_qprograms.calibration.model import (
 from qili_qprograms.targets import ExperimentTarget
 from qililab import Parameter, Square
 from qililab.qprogram.calibration import Calibration
+from qililab.qprogram.crosstalk_matrix import CrosstalkMatrix
 
 from seqtante_open.experiments.nodes import TwoToneVsFluxNode
 from seqtante_open.experiments.nodes import two_tone_vs_flux as node_module
+from seqtante_open.experiments.nodes.two_tone_vs_flux import SWEET_SPOT_Z
 from tests.experiments.nodes.harness import (
     ExecutingPlatform,
     FakeStreamArray,
@@ -262,6 +265,63 @@ def test_sweeps_the_z_loop_around_the_point_and_stores_the_measured_bias(calls):
     assert point.flux.z == pytest.approx(SWEET_SPOT)
     assert point.flux.x == FLUX_X
     assert dict(calibration.crosstalk_matrix.flux_offsets) == offsets_before
+
+
+def _crosstalk_with_coupling() -> CrosstalkMatrix:
+    """A crosstalk matrix over :data:`CROSSTALK_BUSES` where every line also drives the others."""
+    return CrosstalkMatrix.from_buses(
+        {bus: {other: 1.0 if bus == other else 0.08 for other in CROSSTALK_BUSES} for bus in CROSSTALK_BUSES}
+    )
+
+
+def test_crosstalk_offset_moves_the_theoretical_sweet_spot_onto_the_vertex(calls):
+    calibration = _calibration()
+    calibration.crosstalk_matrix = _crosstalk_with_coupling()
+    crosstalk = calibration.crosstalk_matrix
+    crosstalk.flux_offsets["flux_z_q1"] = 0.013
+    offsets_before = dict(crosstalk.flux_offsets)
+    fluxes = {"flux_z_q1": SWEET_SPOT, "flux_x_q1": FLUX_X, "flux_z_c1_2": PARKED_COUPLER}
+    bias_at_vertex = crosstalk.flux_to_bias(fluxes)
+
+    failed = _make(calibration, apply_to="crosstalk_offset").run({})
+
+    assert failed == []
+    point = _stored_point(calibration)
+    assert (point.flux.z, point.flux.x) == (FLUX_Z, FLUX_X)
+    # The shift is added to the offset already there; no other bus moves.
+    assert crosstalk.flux_offsets == pytest.approx(offsets_before | {"flux_z_q1": 0.013 + SWEET_SPOT_Z - SWEET_SPOT})
+    assert crosstalk.flux_to_bias(fluxes | {"flux_z_q1": SWEET_SPOT_Z}) == pytest.approx(bias_at_vertex)
+
+
+def test_crosstalk_offset_on_the_x_loop_fails_the_target_before_measuring(calls):
+    calibration = _calibration()
+    offsets_before = dict(calibration.crosstalk_matrix.flux_offsets)
+
+    failed = _make(calibration, flux_axis="x", apply_to="crosstalk_offset").run({})
+
+    assert failed == ["q1"]
+    assert calls["build"] is None
+    assert dict(calibration.crosstalk_matrix.flux_offsets) == offsets_before
+
+
+def test_an_unknown_apply_to_fails_the_target_before_measuring(calls):
+    calibration = _calibration()
+
+    failed = _make(calibration, apply_to="offset").run({})
+
+    assert failed == ["q1"]
+    assert calls["build"] is None
+    assert _stored_point(calibration).flux.z == FLUX_Z
+
+
+def test_crosstalk_offset_needs_the_swept_bus_in_the_crosstalk_matrix(calls):
+    calibration = _calibration()
+    calibration.crosstalk_matrix = identity_crosstalk(("flux_x_q1", "flux_z_c1_2"))
+
+    failed = _make(calibration, apply_to="crosstalk_offset").run({})
+
+    assert failed == ["q1"]
+    assert calls["build"] is None
 
 
 def test_the_x_loop_sweeps_and_stores_the_x_bias(calls):
