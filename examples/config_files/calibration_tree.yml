@@ -85,10 +85,14 @@ pipelines:
         analysis: pi_amplitude
         operating_point: sweet_spot
         pulses: {drive: pi-sweet_spot}
+        # Any stored pulse can be named instead; rabi writes the pi amplitude into the one it plays.
+        # pulses: {drive: pi_drag-sweet_spot}
       t2_sweet_spot:
         experiment: t2
         operating_point: sweet_spot
-        pulses: {drive: pi-sweet_spot}
+        pulses: {drive: pi-sweet_spot}  # played at half amplitude
+        # A stored pi/2 pulse played as is; the drive pulse is then not used.
+        # drive_pi_half_pulse: pi_half-sweet_spot
         thresholds: {passed: 30 us, warning: 10 us}
 
   lz:

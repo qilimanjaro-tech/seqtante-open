@@ -18,10 +18,10 @@ One T2 (Ramsey) DRAG sweep runs at the step's operating point (the base places i
 fit gives the dephasing time with its uncertainty, and ``analyze`` reports that value in microseconds --
 never a verdict: the run scores it against the tree's thresholds (QHC-1848). T2 is higher-is-better.
 ``apply`` writes nothing, as a benchmark does (ADR-0002). The fitted ``t2`` and ``fit_r2`` go to the DB
-(QHC-1497, QHC-1791). Operationally the T2 pipeline runs after a calibrated pi pulse (rabi), but this
+(QHC-1497, QHC-1791). Operationally the T2 pipeline runs after a calibrated π pulse (rabi), but this
 node's code does not depend on the rabi node: the QProgram plays the step's drive pulse, by default the
-calibration file's pi pulse, at half amplitude. A stored pi-half pulse, which the tree does not recalibrate,
-is not played; a step that wants a pi/2 pulse names it with ``drive_pi_half_pulse`` (QHC-2007).
+calibration file's π pulse, at half amplitude. A stored π/2 pulse, which the tree does not recalibrate,
+is not played; a step that wants a π/2 pulse names it with ``drive_pi_half_pulse`` (QHC-2007).
 
 The T2 (Ramsey) QProgram is the shared ``qili_qprograms`` experiment (QHC-1928): the node builds it and
 runs it directly -- no ``experiment_class`` driver layer -- setting the operating point's hardware through
@@ -55,7 +55,7 @@ _EXPERIMENT_NAME = "t2_drag"
 #: (Rohde & Schwarz, dBm) or ``drive_gain`` (QCM-RF, [-1, 1]) the step must set.
 T2_DEFAULTS: Mapping[str, Any] = {
     "readout_ringup_time": 0,
-    # A pi/2 pulse in Calibration.waveforms, played as is instead of the drive pulse at half amplitude.
+    # A π/2 pulse in Calibration.waveforms, played as is instead of the drive pulse at half amplitude.
     "drive_pi_half_pulse": None,
     # Minimum R² a T2 fit must reach to pass the step.
     "min_r2": 0.8,
@@ -140,13 +140,7 @@ class T2Node(FixedFluxNode[None]):
         pi_half = self._param(target, "drive_pi_half_pulse")
         if pi_half is None:
             return self._require_pulse(target, Role.drive, "pi"), None
-        drive_bus = bus_alias(target, Role.drive)
-        if not self.context.calibration.has_waveform(drive_bus, pi_half):
-            raise ValueError(
-                f"{target}: {self.experiment} needs the '{pi_half}' pulse its drive_pi_half_pulse names on "
-                f"{drive_bus}, which is not in Calibration.waveforms"
-            )
-        return None, pi_half
+        return None, self._require_stored_pulse(target, Role.drive, pi_half)
 
     def analyze(self, target: Target, measurements: list[int]) -> AnalysisResult[None]:
         """Fit the oscillation, check it, save ``t2``/``fit_r2``, plot, and report T2 and its uncertainty in us; read-only.

@@ -194,11 +194,15 @@ def test_pi_amplitude_analysis_writes_into_the_named_pulse(monkeypatch):
 
 
 def _add_named_pulses(calibration: Calibration) -> None:
-    """Store a ``drag`` drive pulse and a ``long_readout`` readout pulse, named by a step instead of the defaults."""
+    """Store a ``pi_drag-sweet_spot`` drive pulse and a ``readout_long-sweet_spot`` readout pulse, named by a step instead of the defaults."""
     calibration.add_waveform(
-        bus="drive_q1", name="drag", waveform=IQDrag(amplitude=0.5, duration=60, num_sigmas=4, drag_coefficient=0.2)
+        bus="drive_q1",
+        name="pi_drag-sweet_spot",
+        waveform=IQDrag(amplitude=0.5, duration=60, num_sigmas=4, drag_coefficient=0.2),
     )
-    calibration.add_waveform(bus="readout_q1", name="long_readout", waveform=Square(amplitude=0.1, duration=3000))
+    calibration.add_waveform(
+        bus="readout_q1", name="readout_long-sweet_spot", waveform=Square(amplitude=0.1, duration=3000)
+    )
 
 
 def test_execute_plays_the_pulses_the_step_names(monkeypatch):
@@ -207,12 +211,12 @@ def test_execute_plays_the_pulses_the_step_names(monkeypatch):
     _add_named_pulses(calibration)
     built: dict = {}
     node, _ = _executing_rabi(calibration, monkeypatch, built=built)
-    node.parameters[Q1]["pulses"] = {"drive": "drag", "readout": "long_readout"}
+    node.parameters[Q1]["pulses"] = {"drive": "pi_drag-sweet_spot", "readout": "readout_long-sweet_spot"}
 
     failed = node.run({})
 
     assert failed == []
-    assert (built["drive_pulse_key"], built["readout_pulse_key"]) == ("drag", "long_readout")
+    assert (built["drive_pulse_key"], built["readout_pulse_key"]) == ("pi_drag-sweet_spot", "readout_long-sweet_spot")
 
 
 def test_pi_amplitude_analysis_writes_into_the_pulse_the_step_names(monkeypatch):
@@ -222,11 +226,13 @@ def test_pi_amplitude_analysis_writes_into_the_pulse_the_step_names(monkeypatch)
     _add_played_pulses(calibration, "sweet_spot")
     _add_named_pulses(calibration)
 
-    node = _make_rabi(analysis="pi_amplitude", calibration=calibration, parameters={"pulses": {"drive": "drag"}})
+    node = _make_rabi(
+        analysis="pi_amplitude", calibration=calibration, parameters={"pulses": {"drive": "pi_drag-sweet_spot"}}
+    )
     failed = node.run({})
 
     assert failed == []
-    pulse = calibration.get_waveform(bus="drive_q1", name="drag")
+    pulse = calibration.get_waveform(bus="drive_q1", name="pi_drag-sweet_spot")
     assert pulse.amplitude == pytest.approx(FAKE_PI)
     assert (pulse.duration, pulse.drag_coefficient) == (60, pytest.approx(0.2))
     assert calibration.get_waveform(bus="drive_q1", name="pi-sweet_spot").amplitude == pytest.approx(1.0)
@@ -239,12 +245,17 @@ def test_readout_levels_are_tagged_with_the_readout_pulse_the_step_names(monkeyp
     _add_named_pulses(calibration)
 
     node = _make_rabi(
-        analysis="readout_levels", calibration=calibration, parameters={"pulses": {"readout": "long_readout"}}
+        analysis="readout_levels",
+        calibration=calibration,
+        parameters={"pulses": {"readout": "readout_long-sweet_spot"}},
     )
     failed = node.run({})
 
     assert failed == []
-    assert read_calibration_file(calibration).operating_points["q1"]["reset"].readout.levels.pulse == "long_readout"
+    assert (
+        read_calibration_file(calibration).operating_points["q1"]["reset"].readout.levels.pulse
+        == "readout_long-sweet_spot"
+    )
 
 
 def _executing_rabi(

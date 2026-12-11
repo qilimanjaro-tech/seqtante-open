@@ -313,19 +313,22 @@ def test_a_stored_pi_half_pulse_is_not_played(monkeypatch):
 def test_the_step_s_drive_pulse_is_played_at_half_amplitude(monkeypatch):
     built = _patch(monkeypatch)
     calibration = _calibration()
-    calibration.add_waveform(bus="drive_q1", name="drag", waveform=Square(amplitude=0.5, duration=60))
-    node, _ = _make(calibration, THRESHOLDS, pulses={"drive": "drag"})
+    calibration.add_waveform(bus="drive_q1", name="pi_drag-sweet_spot", waveform=Square(amplitude=0.5, duration=60))
+    node, _ = _make(calibration, THRESHOLDS, pulses={"drive": "pi_drag-sweet_spot"})
 
     assert node.run({}) == []
 
-    assert built["drive_pulse_key"] == "drag"
+    assert built["drive_pulse_key"] == "pi_drag-sweet_spot"
+    assert built["drive_pi_half_pulse_key"] is None
 
 
 def test_a_named_pi_half_pulse_is_played_as_is_instead_of_the_drive_pulse(monkeypatch):
     built = _patch(monkeypatch)
     calibration = _calibration()
     calibration.add_waveform(bus="drive_q1", name="pi_half-sweet_spot", waveform=Square(amplitude=0.25, duration=40))
-    node, _ = _make(calibration, THRESHOLDS, drive_pi_half_pulse="pi_half-sweet_spot", pulses={"drive": "drag"})
+    node, _ = _make(
+        calibration, THRESHOLDS, drive_pi_half_pulse="pi_half-sweet_spot", pulses={"drive": "pi_drag-sweet_spot"}
+    )
 
     assert node.run({}) == []
 
@@ -333,7 +336,9 @@ def test_a_named_pi_half_pulse_is_played_as_is_instead_of_the_drive_pulse(monkey
     assert built["drive_pulse_key"] is None
 
 
-@pytest.mark.parametrize("params", [{"drive_pi_half_pulse": "pi_half-sweet_spot"}, {"pulses": {"drive": "drag"}}])
+@pytest.mark.parametrize(
+    "params", [{"drive_pi_half_pulse": "pi_half-sweet_spot"}, {"pulses": {"drive": "pi_drag-sweet_spot"}}]
+)
 def test_a_drive_pulse_that_is_not_stored_fails_the_target_before_any_hardware_is_set(monkeypatch, params):
     built = _patch(monkeypatch)
     node, _ = _make(_calibration(), THRESHOLDS, **params)

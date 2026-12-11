@@ -180,16 +180,16 @@ def test_a_pulse_is_named_by_purpose_and_operating_point():
 
 
 def _with_drag_section() -> Calibration:
-    """A calibration whose section names the stored ``drag`` drive pulse."""
-    calibration = _calibration({"drive": "drag"})
-    calibration.add_waveform(bus="drive_q1", name="drag", waveform=Square(amplitude=1.0, duration=40))
+    """A calibration whose section names the stored ``pi_drag-sweet_spot`` drive pulse."""
+    calibration = _calibration({"drive": "pi_drag-sweet_spot"})
+    calibration.add_waveform(bus="drive_q1", name="pi_drag-sweet_spot", waveform=Square(amplitude=1.0, duration=40))
     return calibration
 
 
 def test_the_section_names_the_pulse_at_its_point():
     node = _node(calibration=_with_drag_section())
 
-    assert node._pulse(Q1, Role.drive, "pi") == "drag"
+    assert node._pulse(Q1, Role.drive, "pi") == "pi_drag-sweet_spot"
     assert node._pulse(Q1, Role.readout, "readout") == "readout-sweet_spot"
 
 
@@ -208,9 +208,9 @@ def test_a_required_pulse_must_be_stored():
 
 
 def test_a_required_named_pulse_must_be_stored():
-    node = _node({"pulses": {"drive": "drag"}})
+    node = _node({"pulses": {"drive": "pi_drag-sweet_spot"}})
 
-    with pytest.raises(ValueError, match=r"needs the 'drag' pulse on drive_q1"):
+    with pytest.raises(ValueError, match=r"needs the 'pi_drag-sweet_spot' pulse on drive_q1"):
         node._require_pulse(Q1, Role.drive, "pi")
 
 

@@ -372,7 +372,10 @@ class LandauZenerNode(FixedFluxNode[None]):
         readout_pulse: str,
         flux_path: Any,
     ) -> QProgram:
-        """The ``generalized_linear_ramps`` QProgram for one flux path, idle at ``operating_point``, reading ``readout_pulse``."""
+        """The ``generalized_linear_ramps`` QProgram for one flux path.
+
+        It idles at ``operating_point`` and reads out with ``readout_pulse``.
+        """
         return generalized_linear_ramps(
             calibration=self.context.calibration,
             target=str(target),
