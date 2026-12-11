@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from qili_qprograms.bus_alias import Role, bus_alias
 from qili_qprograms.experiments import two_tone_vs_flux_saturation
@@ -57,10 +57,12 @@ if TYPE_CHECKING:
 PARABOLA_VERTEX = "parabola_vertex"
 
 #: Where ``apply`` writes the sweet spot (QHC-2009): the operating point's flux, or the crosstalk flux offset.
-APPLY_TO = ("operating_point", "crosstalk_offset")
+ApplyTo = Literal["operating_point", "crosstalk_offset"]
+APPLY_TO_CHOICES: tuple[ApplyTo, ...] = ("operating_point", "crosstalk_offset")
 
 #: The theoretical z sweet spot, in Φ0, that ``apply_to: crosstalk_offset`` moves onto the measured vertex.
-SWEET_SPOT_Z = 0.5
+#: Not an operating point: the ``sweet_spot`` point may sit slightly to a side of it.
+NOMINAL_SWEET_SPOT_Z = 0.5
 
 #: Stream/experiment name the map is stored under.
 _EXPERIMENT_NAME = "two_tone_vs_flux_saturation"
@@ -85,7 +87,7 @@ TWO_TONE_VS_FLUX_DEFAULTS: Mapping[str, Any] = {
     "flux_pre_step_duration": None,
     # Minimum R² the parabola through the per-flux qubit IFs must reach to pass the step.
     "min_r2": 0.8,
-    # Where apply writes the sweet spot, one of APPLY_TO.
+    # Where apply writes the sweet spot, one of APPLY_TO_CHOICES.
     "apply_to": "operating_point",
 }
 
@@ -235,7 +237,7 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
 
         ``operating_point``: the vertex becomes the operating point's flux on the loop; the crosstalk
         offsets are left untouched, so no other operating point moves. ``crosstalk_offset`` (z only): the
-        operating point keeps its flux, and :data:`SWEET_SPOT_Z` minus the vertex is added to the z bus's
+        operating point keeps its flux, and :data:`NOMINAL_SWEET_SPOT_Z` minus the vertex is added to the z bus's
         offset, so z = 0.5 lands where the vertex was measured and every operating point of the qubit
         moves with it (QHC-2009).
         """
@@ -245,7 +247,9 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
         loop = result.fitted.loop
         if self._apply_to(target, loop) == "crosstalk_offset":
             # qililab biases with M^-1 (flux - offsets): adding this shift makes z = 0.5 give the vertex's bias.
-            self.crosstalk.add_flux_offset(bus_alias(target, Role.flux, loop), SWEET_SPOT_Z - result.fitted.flux)
+            self.crosstalk.add_flux_offset(
+                bus_alias(target, Role.flux, loop), NOMINAL_SWEET_SPOT_Z - result.fitted.flux
+            )
             return
         operating_point = self._operating_point(target)
         if loop == "z":
@@ -253,16 +257,18 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
         else:
             operating_point.flux.x = result.fitted.flux
 
-    def _apply_to(self, target: Target, loop: Axis) -> str:
+    def _apply_to(self, target: Target, loop: Axis) -> ApplyTo:
         """The step's ``apply_to``, checked before anything is measured.
 
         Raises:
-            ValueError: if it is not one of :data:`APPLY_TO`, or it is ``crosstalk_offset`` and the loop is
+            ValueError: if it is not one of :data:`APPLY_TO_CHOICES`, or it is ``crosstalk_offset`` and the loop is
                 not ``z`` or the z bus is not in the crosstalk matrix.
         """
         apply_to = self._param(target, "apply_to")
-        if apply_to not in APPLY_TO:
-            raise ValueError(f"step '{self.name}': {target} apply_to must be one of {APPLY_TO}, not {apply_to!r}")
+        if apply_to not in APPLY_TO_CHOICES:
+            raise ValueError(
+                f"step '{self.name}': {target} apply_to must be one of {APPLY_TO_CHOICES}, not {apply_to!r}"
+            )
         if apply_to == "crosstalk_offset":
             if loop != "z":
                 raise ValueError(
@@ -270,5 +276,7 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
                 )
             flux_bus = bus_alias(target, Role.flux, loop)
             if flux_bus not in self.context.calibration.crosstalk_matrix.flux_offsets:
-                raise ValueError(f"{target}: apply_to crosstalk_offset needs {flux_bus} in the crosstalk matrix")
+                raise ValueError(
+                    f"step '{self.name}': {target} apply_to crosstalk_offset needs {flux_bus} in the crosstalk matrix"
+                )
         return apply_to

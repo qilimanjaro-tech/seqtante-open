@@ -40,9 +40,10 @@ from qililab import Parameter, Square
 from qililab.qprogram.calibration import Calibration
 from qililab.qprogram.crosstalk_matrix import CrosstalkMatrix
 
+from seqtante_open.controllers.crosstalk_session import CrosstalkSession
 from seqtante_open.experiments.nodes import TwoToneVsFluxNode
 from seqtante_open.experiments.nodes import two_tone_vs_flux as node_module
-from seqtante_open.experiments.nodes.two_tone_vs_flux import SWEET_SPOT_Z
+from seqtante_open.experiments.nodes.two_tone_vs_flux import NOMINAL_SWEET_SPOT_Z
 from tests.experiments.nodes.harness import (
     ExecutingPlatform,
     FakeStreamArray,
@@ -289,8 +290,30 @@ def test_crosstalk_offset_moves_the_theoretical_sweet_spot_onto_the_vertex(calls
     point = _stored_point(calibration)
     assert (point.flux.z, point.flux.x) == (FLUX_Z, FLUX_X)
     # The shift is added to the offset already there; no other bus moves.
-    assert crosstalk.flux_offsets == pytest.approx(offsets_before | {"flux_z_q1": 0.013 + SWEET_SPOT_Z - SWEET_SPOT})
-    assert crosstalk.flux_to_bias(fluxes | {"flux_z_q1": SWEET_SPOT_Z}) == pytest.approx(bias_at_vertex)
+    assert crosstalk.flux_offsets == pytest.approx(
+        offsets_before | {"flux_z_q1": 0.013 + NOMINAL_SWEET_SPOT_Z - SWEET_SPOT}
+    )
+    assert crosstalk.flux_to_bias(fluxes | {"flux_z_q1": NOMINAL_SWEET_SPOT_Z}) == pytest.approx(bias_at_vertex)
+
+
+def test_a_failed_apply_rolls_the_crosstalk_offset_back(calls, monkeypatch):
+    calibration = _calibration()
+    crosstalk = calibration.crosstalk_matrix
+    crosstalk.flux_offsets["flux_z_q1"] = 0.013
+    offsets_before = dict(crosstalk.flux_offsets)
+    add_flux_offset = CrosstalkSession.add_flux_offset
+
+    def write_then_fail(self, flux_bus, offset):
+        add_flux_offset(self, flux_bus, offset)
+        raise RuntimeError("a write after the offset failed")
+
+    monkeypatch.setattr(CrosstalkSession, "add_flux_offset", write_then_fail)
+
+    failed = _make(calibration, apply_to="crosstalk_offset").run({})
+
+    assert failed == ["q1"]
+    assert dict(crosstalk.flux_offsets) == offsets_before
+    assert _stored_point(calibration).flux.z == FLUX_Z
 
 
 def test_crosstalk_offset_on_the_x_loop_fails_the_target_before_measuring(calls):
@@ -300,6 +323,7 @@ def test_crosstalk_offset_on_the_x_loop_fails_the_target_before_measuring(calls)
     failed = _make(calibration, flux_axis="x", apply_to="crosstalk_offset").run({})
 
     assert failed == ["q1"]
+    # No QProgram built; nothing was placed either, as long as the check runs before the placement.
     assert calls["build"] is None
     assert dict(calibration.crosstalk_matrix.flux_offsets) == offsets_before
 
@@ -310,6 +334,7 @@ def test_an_unknown_apply_to_fails_the_target_before_measuring(calls):
     failed = _make(calibration, apply_to="offset").run({})
 
     assert failed == ["q1"]
+    # No QProgram built; nothing was placed either, as long as the check runs before the placement.
     assert calls["build"] is None
     assert _stored_point(calibration).flux.z == FLUX_Z
 
@@ -321,6 +346,7 @@ def test_crosstalk_offset_needs_the_swept_bus_in_the_crosstalk_matrix(calls):
     failed = _make(calibration, apply_to="crosstalk_offset").run({})
 
     assert failed == ["q1"]
+    # No QProgram built; nothing was placed either, as long as the check runs before the placement.
     assert calls["build"] is None
 
 

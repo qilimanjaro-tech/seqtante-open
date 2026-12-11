@@ -40,7 +40,8 @@ class CrosstalkSession:
     """A handle to the run's crosstalk matrix, the only writer of flux offsets (ADR-0006).
 
     Held for the duration of :func:`crosstalk_session`. The ``apply`` phase of an offset-calibration
-    node writes a measured offset through :meth:`add_flux_offset`; nothing else mutates the matrix.
+    node, or of a ``two_tone_vs_flux`` step with ``apply_to: crosstalk_offset`` (ADR-0011), writes a
+    measured offset through :meth:`add_flux_offset`; nothing else mutates the matrix.
     """
 
     def __init__(self, crosstalk: CrosstalkMatrix) -> None:
