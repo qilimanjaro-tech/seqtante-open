@@ -96,15 +96,15 @@ class RabiNode(FixedFluxNode[RabiFitted]):
     def _run_amplitude_sweep(self, target: Target) -> int:
         """Build the Rabi amplitude QProgram, set the operating point's hardware, run the sweep and stream it.
 
-        The QProgram is the shared ``qili_qprograms`` experiment: it plays the calibrated ``pi-<op>``
-        pulse (normalised to unit amplitude) through a gain sweep and reads the ``readout-<op>`` pulse,
-        all from the calibration file. What it does not set -- the drive/readout LOs, the readout
-        attenuation and the drive source -- the shared
+        The QProgram is the shared ``qili_qprograms`` experiment: it plays the step's drive pulse
+        (:meth:`_pulse`, by default ``pi-<op>``), normalised to unit amplitude, through a gain sweep and
+        reads the step's readout pulse (by default ``readout-<op>``), all from the calibration file. What it
+        does not set -- the drive/readout LOs, the readout attenuation and the drive source -- the shared
         :meth:`~seqtante_open.controllers.calibration_node.CalibrationNode._set_operating_point_hardware`
         sets from the operating point, through the restore handle so the run undoes it (ADR-0006).
         """
-        self._require_pulse(target, Role.drive, "pi")
-        self._require_pulse(target, Role.readout, "readout")
+        drive_pulse = self._require_pulse(target, Role.drive, "pi")
+        readout_pulse = self._require_pulse(target, Role.readout, "readout")
         sweep = self._sweep(target, "drive_amplitude_sweep")
 
         qprogram = rabi_amplitude(
@@ -115,6 +115,8 @@ class RabiNode(FixedFluxNode[RabiFitted]):
             averages=self._param(target, "averages"),
             relax_duration=self._param(target, "relax_duration"),
             readout_ringup_time=self._param(target, "readout_ringup_time"),
+            drive_pulse_key=drive_pulse,
+            readout_pulse_key=readout_pulse,
         )
 
         self._set_operating_point_hardware(target)

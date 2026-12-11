@@ -89,7 +89,7 @@ class T2Node(FixedFluxNode[None]):
         :meth:`~seqtante_open.controllers.calibration_node.CalibrationNode._set_operating_point_hardware`
         sets from the operating point, through the restore handle so the run undoes it (ADR-0006).
         """
-        self._require_pulse(target, Role.readout, "readout")
+        readout_pulse = self._require_pulse(target, Role.readout, "readout")
         operating_point = self._operating_point_name(target)
         self._reject_stored_pi_half(target, operating_point)
         # Round, not truncate, so the stored time axis is the one t2_ramsey plays.
@@ -103,6 +103,7 @@ class T2Node(FixedFluxNode[None]):
             averages=self._param(target, "averages"),
             relax_duration=self._param(target, "relax_duration"),
             readout_ringup_time=self._param(target, "readout_ringup_time"),
+            readout_pulse_key=readout_pulse,
         )
 
         self._set_operating_point_hardware(target)

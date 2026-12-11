@@ -208,6 +208,7 @@ def test_builds_the_qili_sweep_at_the_point_sets_the_hardware_and_scores_the_ben
     assert built["averages"] == 1000
     assert built["relax_duration"] == 50_000
     np.testing.assert_array_equal(built["idle_duration_sweep"], np.rint(np.linspace(*IDLE_SWEEP)).astype(int))
+    assert built["readout_pulse_key"] == "readout-sweet_spot"
     # The node set the operating point's hardware itself (snapshotted before the run restored it):
     # drive/readout LOs, readout attenuation, drive power, and the R&S IQ modulation and RF output.
     snap = platform.values_at_execute

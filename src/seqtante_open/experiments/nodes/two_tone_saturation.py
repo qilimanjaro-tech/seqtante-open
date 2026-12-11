@@ -79,7 +79,7 @@ class TwoToneSaturationNode(FixedFluxNode[ResultT]):
             TypeError: if called on a node that sets no ``experiment`` (a spine, not a leaf).
         """
         operating_point = self._operating_point_name(target)
-        self._require_pulse(target, Role.readout, "readout")
+        readout_pulse = self._require_pulse(target, Role.readout, "readout")
         qprogram = two_tone_saturation(
             calibration=self.context.calibration,
             target=str(target),
@@ -94,6 +94,7 @@ class TwoToneSaturationNode(FixedFluxNode[ResultT]):
             drive_n_sigmas=self._param(target, "drive_n_sigmas"),
             overlap_time=self._param(target, "overlap_time"),
             readout_ringup_time=self._param(target, "readout_ringup_time"),
+            readout_pulse_key=readout_pulse,
         )
 
         self._set_operating_point_hardware(target)

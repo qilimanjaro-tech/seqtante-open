@@ -267,6 +267,7 @@ def test_sweeps_each_phi_x_row_over_the_ramp_durations_and_reports_the_score(bui
             duration,
         )
         assert (build["averages"], build["relax_duration"], build["readout_ringup_time"]) == (1_000, 1_000, 0)
+        assert build["readout_pulse_key"] == READOUT_PULSE
         # A YAML [z, x] ramp duration reaches the QProgram as its (z, x) pair; the move order is defaulted.
         assert build["entry_ramp_duration"] == (40, 60)
         assert build["exit_ramp_duration"] == 50

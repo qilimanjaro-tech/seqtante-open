@@ -220,6 +220,7 @@ def test_runs_the_saturation_sweep_at_the_point_and_scores_the_benchmark(monkeyp
     assert build["drive_ringdown_time"] == 200
     assert build["drive_n_sigmas"] == 4
     assert build["readout_ringup_time"] == 0
+    assert build["readout_pulse_key"] == "readout-sweet_spot"
     # The node set the operating point's hardware itself (snapshotted before the run restored it):
     # drive/readout LOs, readout attenuation, drive power, and the R&S IQ modulation and RF output.
     snap = platform.values_at_execute

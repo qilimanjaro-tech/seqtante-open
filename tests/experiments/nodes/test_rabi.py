@@ -193,6 +193,60 @@ def test_pi_amplitude_analysis_writes_into_the_named_pulse(monkeypatch):
     assert read_calibration_file(calibration).operating_points["q1"]["sweet_spot"].readout.levels is None
 
 
+def _add_named_pulses(calibration: Calibration) -> None:
+    """Store a ``drag`` drive pulse and a ``long_readout`` readout pulse, named by a step instead of the defaults."""
+    calibration.add_waveform(
+        bus="drive_q1", name="drag", waveform=IQDrag(amplitude=0.5, duration=60, num_sigmas=4, drag_coefficient=0.2)
+    )
+    calibration.add_waveform(bus="readout_q1", name="long_readout", waveform=Square(amplitude=0.1, duration=3000))
+
+
+def test_execute_plays_the_pulses_the_step_names(monkeypatch):
+    monkeypatch.setattr(rabi_module, "RabiAmplitudeModel", FakeRabiModel)
+    calibration = _calibration(_rabi_file("sweet_spot"))
+    _add_named_pulses(calibration)
+    built: dict = {}
+    node, _ = _executing_rabi(calibration, monkeypatch, built=built)
+    node.parameters[Q1]["pulses"] = {"drive": "drag", "readout": "long_readout"}
+
+    failed = node.run({})
+
+    assert failed == []
+    assert (built["drive_pulse_key"], built["readout_pulse_key"]) == ("drag", "long_readout")
+
+
+def test_pi_amplitude_analysis_writes_into_the_pulse_the_step_names(monkeypatch):
+    stub_output_and_save(monkeypatch)
+    monkeypatch.setattr(rabi_module, "RabiAmplitudeModel", FakeRabiModel)
+    calibration = _calibration(_rabi_file("sweet_spot"))
+    _add_played_pulses(calibration, "sweet_spot")
+    _add_named_pulses(calibration)
+
+    node = _make_rabi(analysis="pi_amplitude", calibration=calibration, parameters={"pulses": {"drive": "drag"}})
+    failed = node.run({})
+
+    assert failed == []
+    pulse = calibration.get_waveform(bus="drive_q1", name="drag")
+    assert pulse.amplitude == pytest.approx(FAKE_PI)
+    assert (pulse.duration, pulse.drag_coefficient) == (60, pytest.approx(0.2))
+    assert calibration.get_waveform(bus="drive_q1", name="pi-sweet_spot").amplitude == pytest.approx(1.0)
+
+
+def test_readout_levels_are_tagged_with_the_readout_pulse_the_step_names(monkeypatch):
+    stub_output_and_save(monkeypatch)
+    monkeypatch.setattr(rabi_module, "RabiAmplitudeModel", FakeRabiModel)
+    calibration = _calibration(_rabi_file("reset"))
+    _add_named_pulses(calibration)
+
+    node = _make_rabi(
+        analysis="readout_levels", calibration=calibration, parameters={"pulses": {"readout": "long_readout"}}
+    )
+    failed = node.run({})
+
+    assert failed == []
+    assert read_calibration_file(calibration).operating_points["q1"]["reset"].readout.levels.pulse == "long_readout"
+
+
 def _executing_rabi(
     calibration: Calibration,
     monkeypatch,
@@ -245,6 +299,7 @@ def test_execute_builds_the_qili_sweep_and_sets_the_hardware(monkeypatch):
     assert built["operating_point"] == "sweet_spot"
     assert built["calibration"] is calibration
     np.testing.assert_array_equal(built["drive_amplitude_sweep"], np.linspace(0.0, 1.0, 21))
+    assert (built["drive_pulse_key"], built["readout_pulse_key"]) == ("pi-sweet_spot", "readout-sweet_spot")
     # The node set the operating point's hardware itself (snapshotted before the run restored it):
     # drive/readout LOs, readout attenuation, drive power, and the R&S IQ modulation and RF output.
     snap = platform.values_at_execute
