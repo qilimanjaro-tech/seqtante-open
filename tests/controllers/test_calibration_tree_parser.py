@@ -780,6 +780,16 @@ class TestOperatingPointAndPulses:
         with pytest.raises(TreeParseError, match=path + r"\.pulses: unknown role 'drvie'\. Known: drive, fast_flux"):
             parse(tree, platform)
 
+    @pytest.mark.parametrize(("tree", "path"), set_everywhere("readout_point", ["lz_readout"]))
+    def test_a_readout_point_must_be_a_name(self, platform, tree, path):
+        with pytest.raises(TreeParseError, match=path + r"\.readout_point: must be the name of an operating point"):
+            parse(tree, platform)
+
+    @pytest.mark.parametrize(("tree", "path"), set_everywhere("drive_pi_half_pulse", ["pi_half-sweet_spot"]))
+    def test_a_pi_half_pulse_must_be_named(self, platform, tree, path):
+        with pytest.raises(TreeParseError, match=path + r"\.drive_pi_half_pulse: must be a pulse name"):
+            parse(tree, platform)
+
     def test_a_pulse_must_be_named(self, platform):
         tree = single_step_tree(make_step(pulses={"drive": 1}))
         with pytest.raises(TreeParseError, match=r"steps\.s\.pulses\.drive: must be a pulse name"):

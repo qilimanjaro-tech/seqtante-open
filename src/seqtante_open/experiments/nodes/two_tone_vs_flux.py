@@ -126,7 +126,7 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
                 "and the shared experiment has no readout-qubit mapping"
             )
         loop = self._loop(target)
-        self._require_pulse(target, Role.readout, "readout")
+        readout_pulse = self._require_pulse(target, Role.readout, "readout")
         operating_point = self._operating_point(target)
         fluxes = self._absolute_sweep(target, "flux_sweep", operating_point.flux.on(loop))
         drive_ifs = self._absolute_sweep(target, "drive_if_sweep", operating_point.drive.if_)
@@ -158,6 +158,7 @@ class TwoToneVsFluxNode(FluxSweepNode[SweetSpotFlux]):
             flux_pre_step_duration=math.ceil(pre_step),
             qdac_trigger_channel=get_qdac_out_trigger(platform),
             readout_ringup_time=self._param(target, "readout_ringup_time"),
+            readout_pulse_key=readout_pulse,
         )
 
         # The unswept loop and the parked neighbours sit at their stored biases; the QDAC ramps the swept one.

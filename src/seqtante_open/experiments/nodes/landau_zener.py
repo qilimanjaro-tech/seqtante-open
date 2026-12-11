@@ -186,12 +186,14 @@ class LandauZenerNode(FixedFluxNode[None]):
         self._check_crossings(target, points, reset_point, readout_point)
 
         # Before measuring: the readout pulse the QProgram plays must be stored, with levels taken with it.
-        self._require_pulse(target, Role.readout, "readout", readout_point)
+        readout_pulse = self._require_pulse(target, Role.readout, "readout", readout_point)
         self._levels[target] = self._readout_levels(target, readout_point)
         calibration = self._with_ac_crosstalk(target)
         qprograms = [
             [
-                self._build(target, operating_point, reset_point, readout_point, self._ramp(point, duration))
+                self._build(
+                    target, operating_point, reset_point, readout_point, readout_pulse, self._ramp(point, duration)
+                )
                 for duration in durations
             ]
             for point in points
@@ -362,9 +364,18 @@ class LandauZenerNode(FixedFluxNode[None]):
         return FluxPath.from_waypoints([(point.z_end, point.phi_x, duration)], start=(point.z_start, point.phi_x))
 
     def _build(
-        self, target: Target, operating_point: str, reset_point: str, readout_point: str, flux_path: Any
+        self,
+        target: Target,
+        operating_point: str,
+        reset_point: str,
+        readout_point: str,
+        readout_pulse: str,
+        flux_path: Any,
     ) -> QProgram:
-        """The ``generalized_linear_ramps`` QProgram for one flux path, idle at ``operating_point``."""
+        """The ``generalized_linear_ramps`` QProgram for one flux path.
+
+        It idles at ``operating_point`` and reads out with ``readout_pulse``.
+        """
         return generalized_linear_ramps(
             calibration=self.context.calibration,
             target=str(target),
@@ -379,6 +390,7 @@ class LandauZenerNode(FixedFluxNode[None]):
             entry_ramp_move_first=self._param(target, "entry_ramp_move_first"),
             exit_ramp_duration=self._ramp_duration(target, "exit_ramp_duration"),
             exit_ramp_move_first=self._param(target, "exit_ramp_move_first"),
+            readout_pulse_key=readout_pulse,
         )
 
     def _readout_levels(self, target: Target, point_name: str) -> ReadoutLevels:

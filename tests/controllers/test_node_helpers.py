@@ -179,17 +179,18 @@ def test_a_pulse_is_named_by_purpose_and_operating_point():
     assert node._pulse(Q1, Role.readout, "readout") == "readout-sweet_spot"
 
 
-def test_a_section_naming_another_pulse_is_rejected():
-    calibration = _calibration({"drive": "pi-reset"})
-    # The named pulse exists, so only the node's own check can reject it.
-    calibration.add_waveform(bus="drive_q1", name="pi-reset", waveform=Square(amplitude=1.0, duration=40))
-    node = _node(calibration=calibration)
+def _with_drag_section() -> Calibration:
+    """A calibration whose section names the stored ``pi_long-sweet_spot`` drive pulse."""
+    calibration = _calibration({"drive": "pi_long-sweet_spot"})
+    calibration.add_waveform(bus="drive_q1", name="pi_long-sweet_spot", waveform=Square(amplitude=1.0, duration=40))
+    return calibration
 
-    with pytest.raises(
-        ValueError,
-        match=r"drive pulse 'pi-reset', from the helpers_example section, is not the 'pi-sweet_spot' its QProgram plays",
-    ):
-        node._pulse(Q1, Role.drive, "pi")
+
+def test_the_section_names_the_pulse_at_its_point():
+    node = _node(calibration=_with_drag_section())
+
+    assert node._pulse(Q1, Role.drive, "pi") == "pi_long-sweet_spot"
+    assert node._pulse(Q1, Role.readout, "readout") == "readout-sweet_spot"
 
 
 def test_a_required_pulse_must_be_stored():
@@ -204,6 +205,13 @@ def test_a_required_pulse_must_be_stored():
         waveform=IQDrag(amplitude=1.0, duration=40, num_sigmas=4, drag_coefficient=0),
     )
     assert node._require_pulse(Q1, Role.drive, "pi") == "pi-sweet_spot"
+
+
+def test_a_required_named_pulse_must_be_stored():
+    node = _node({"pulses": {"drive": "pi_long-sweet_spot"}})
+
+    with pytest.raises(ValueError, match=r"needs the 'pi_long-sweet_spot' pulse on drive_q1"):
+        node._require_pulse(Q1, Role.drive, "pi")
 
 
 # ------------------------------ operating point ------------------------------
@@ -245,28 +253,17 @@ def test_a_step_naming_a_point_the_target_lacks_is_rejected():
         node._operating_point_name(Q1)
 
 
-def test_a_step_naming_another_pulse_is_rejected():
+def test_the_step_names_the_pulse_at_any_point():
     node = _node({"operating_point": "reset", "pulses": {"drive": "pi-sweet_spot"}})
 
-    # The pulses may come from defaults or an override, so the error names the step's resolved pulses.
-    with pytest.raises(
-        ValueError,
-        match=r"drive pulse 'pi-sweet_spot', from the pulses of step 'step' \(defaults, the step or an override\), "
-        r"is not the 'pi-reset' its QProgram plays at operating point 'reset'",
-    ):
-        node._pulse(Q1, Role.drive, "pi")
+    assert node._pulse(Q1, Role.drive, "pi") == "pi-sweet_spot"
+    assert node._pulse(Q1, Role.readout, "readout") == "readout-reset"
 
 
-def test_the_section_s_pulse_is_checked_when_the_step_names_one_at_its_point():
-    """A step naming the played pulse does not hide a section that names another one at the same point."""
-    calibration = _calibration({"drive": "drag"})
-    calibration.add_waveform(bus="drive_q1", name="drag", waveform=Square(amplitude=1.0, duration=40))
-    node = _node({"pulses": {"drive": "pi-sweet_spot"}}, calibration=calibration)
+def test_the_step_s_pulse_wins_over_the_section_s():
+    node = _node({"pulses": {"drive": "pi-sweet_spot"}}, calibration=_with_drag_section())
 
-    with pytest.raises(
-        ValueError, match=r"drive pulse 'drag', from the helpers_example section, is not the 'pi-sweet_spot'"
-    ):
-        node._pulse(Q1, Role.drive, "pi")
+    assert node._pulse(Q1, Role.drive, "pi") == "pi-sweet_spot"
 
 
 def test_the_section_s_pulses_do_not_apply_at_another_point():

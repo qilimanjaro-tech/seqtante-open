@@ -15,9 +15,10 @@
 """The two-tone pulsed-saturation measurement the fixed-flux two-tone nodes share (QHC-1807, QHC-1805).
 
 The QProgram is the shared ``qili_qprograms`` experiment ``two_tone_saturation`` (QHC-1916): it reads the
-``readout-<op>`` pulse, its integration weights and the readout IF from the calibration file and sweeps the
-drive IF with a smooth ring-up / square / ring-down saturation drive. :class:`TwoToneSaturationNode` keeps
-the execution half: the base's :meth:`~seqtante_open.controllers.calibration_node.CalibrationNode._set_operating_point_hardware`
+step's readout pulse (by default ``readout-<op>``), its integration weights and the readout IF from the
+calibration file and sweeps the drive IF with a smooth ring-up / square / ring-down saturation drive.
+:class:`TwoToneSaturationNode` keeps the execution half: the base's
+:meth:`~seqtante_open.controllers.calibration_node.CalibrationNode._set_operating_point_hardware`
 sets the drive/readout LOs, the readout attenuation and the drive source through the restore handle, then
 the node runs the sweep and streams it. It is a spine, not an experiment: it sets no ``experiment`` and
 does not register.
@@ -69,9 +70,9 @@ class TwoToneSaturationNode(FixedFluxNode[ResultT]):
     def _measure_two_tone_saturation(self, target: Target, drive_if_sweep: np.ndarray) -> int:
         """Build the qili two-tone QProgram, set the operating point's hardware, run the sweep; return its id.
 
-        The QProgram plays the ``readout-<op>`` pulse with its weights and sets the readout IF, all from
-        the calibration file, and sweeps ``drive_if_sweep`` (Hz) itself. What it does not set -- the
-        drive/readout LOs, the readout attenuation and the drive source -- the shared
+        The QProgram plays the step's readout pulse (by default ``readout-<op>``) with its weights and
+        sets the readout IF, all from the calibration file, and sweeps ``drive_if_sweep`` (Hz) itself. What
+        it does not set -- the drive/readout LOs, the readout attenuation and the drive source -- the shared
         :meth:`~seqtante_open.controllers.calibration_node.CalibrationNode._set_operating_point_hardware`
         sets from the operating point, through the restore handle so the run undoes it (ADR-0006).
 
@@ -79,7 +80,7 @@ class TwoToneSaturationNode(FixedFluxNode[ResultT]):
             TypeError: if called on a node that sets no ``experiment`` (a spine, not a leaf).
         """
         operating_point = self._operating_point_name(target)
-        self._require_pulse(target, Role.readout, "readout")
+        readout_pulse = self._require_pulse(target, Role.readout, "readout")
         qprogram = two_tone_saturation(
             calibration=self.context.calibration,
             target=str(target),
@@ -94,6 +95,7 @@ class TwoToneSaturationNode(FixedFluxNode[ResultT]):
             drive_n_sigmas=self._param(target, "drive_n_sigmas"),
             overlap_time=self._param(target, "overlap_time"),
             readout_ringup_time=self._param(target, "readout_ringup_time"),
+            readout_pulse_key=readout_pulse,
         )
 
         self._set_operating_point_hardware(target)

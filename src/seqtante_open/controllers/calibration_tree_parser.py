@@ -376,14 +376,24 @@ def _check_settable(values: Mapping[str, Any], path: str) -> None:
             raise TreeParseError(f"{path}: {found} {reason}.")
 
 
+#: Step keys that name something in the calibration file, and what each must name.
+_NAME_KEYS = {
+    "operating_point": "the name of an operating point",
+    "readout_point": "the name of an operating point",
+    "drive_pi_half_pulse": "a pulse name",
+}
+
+
 def _check_point_and_pulses(values: Mapping[str, Any], path: str) -> None:
-    """Rejects an ``operating_point`` that is not a name and ``pulses`` that are not a role -> pulse-name mapping.
+    """Rejects a point or pulse key (:data:`_NAME_KEYS`) that is not a name, and ``pulses`` that are not a role ->
+    pulse-name mapping.
 
     The roles are the closed set an experiment section's ``pulses`` takes (ADR-0008), so a misspelt role fails at
     load time instead of being ignored by the step.
     """
-    if "operating_point" in values and not isinstance(values["operating_point"], str):
-        raise TreeParseError(f"{path}.operating_point: must be the name of an operating point.")
+    for key, what in _NAME_KEYS.items():
+        if key in values and not isinstance(values[key], str):
+            raise TreeParseError(f"{path}.{key}: must be {what}.")
     if "pulses" not in values:
         return
     pulses = values["pulses"]

@@ -418,48 +418,45 @@ class CalibrationNode(ABC, Generic[ResultT]):
         return operating_point_for(self.calibration_file, target, point)
 
     def _pulse(self, target: Target, role: Role, purpose: PulsePurpose, point: str | None = None) -> str:
-        """The pulse ``target`` plays on ``role``: ``<purpose>-<operating_point>`` (ADR-0008, QHC-1932).
+        """The pulse ``target`` plays on ``role`` at ``point``, by default the step's point (ADR-0008).
 
-        That is the name the shared ``qili_qprograms`` experiments play (``readout-<op>``, ``pi-<op>``) at
-        ``point``, by default the step's point (:meth:`_operating_point_name`); a node reading out
-        elsewhere passes its point (QHC-1999). The step's resolved ``pulses`` (from ``defaults``, the step or an
-        override) may name it, and so may the experiment section's ``pulses`` when ``point`` is the
-        section's. Every name given must be the played one.
-
-        Raises:
-            ValueError: if the step's pulses or the section name a different pulse for ``role``, which the
-                QProgram would not play.
+        The step's resolved ``pulses`` (from ``defaults``, the step or an override) name it first, then the
+        experiment section's ``pulses`` when ``point`` is the section's; otherwise it is
+        ``<purpose>-<operating_point>``. A node reading out elsewhere passes its point (QHC-1999). The node
+        hands the name to the shared ``qili_qprograms`` experiment as its pulse key (QHC-2007).
         """
         point = point or self._operating_point_name(target)
-        played = pulse_name(purpose, point)
-        named: list[tuple[str, str]] = []
         step_pulses = self.parameters[target].get("pulses") or {}
         if role.value in step_pulses:
-            source = f"the pulses of step '{self.name}' (defaults, the step or an override)"
-            named.append((step_pulses[role.value], source))
+            return step_pulses[role.value]
         section = self._section_at(target, point)
         if section is not None and role in section.pulses:
-            named.append((section.pulses[role], f"the {self.experiment} section"))
-        for pulse, source in named:
-            if pulse != played:
-                raise ValueError(
-                    f"{target}: {role.value} pulse '{pulse}', from {source}, is not the '{played}' its QProgram "
-                    f"plays at operating point '{point}'"
-                )
-        return played
+            return section.pulses[role]
+        return pulse_name(purpose, point)
 
     def _require_pulse(self, target: Target, role: Role, purpose: PulsePurpose, point: str | None = None) -> str:
         """:meth:`_pulse`, checked to exist on its bus, so a missing pulse fails before any hardware is set.
 
         Raises:
-            ValueError: if the step or section names another pulse, or the pulse is not in ``Calibration.waveforms``.
+            ValueError: if the pulse is not in ``Calibration.waveforms``.
         """
-        name = self._pulse(target, role, purpose, point)
+        return self._require_stored_pulse(
+            target, role, self._pulse(target, role, purpose, point), "it comes with the manual calibration"
+        )
+
+    def _require_stored_pulse(self, target: Target, role: Role, name: str, origin: str) -> str:
+        """``name``, checked to be stored on ``target``'s ``role`` bus.
+
+        ``origin`` ends the error message, saying where the name comes from.
+
+        Raises:
+            ValueError: if the pulse is not in ``Calibration.waveforms``.
+        """
         bus = bus_alias(target, role)
         if not self.context.calibration.has_waveform(bus, name):
             raise ValueError(
                 f"{target}: {self.experiment} needs the '{name}' pulse on {bus}, which is not in "
-                "Calibration.waveforms; it comes with the manual calibration"
+                f"Calibration.waveforms; {origin}"
             )
         return name
 

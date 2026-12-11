@@ -18,9 +18,10 @@ One T2 (Ramsey) DRAG sweep runs at the step's operating point (the base places i
 fit gives the dephasing time with its uncertainty, and ``analyze`` reports that value in microseconds --
 never a verdict: the run scores it against the tree's thresholds (QHC-1848). T2 is higher-is-better.
 ``apply`` writes nothing, as a benchmark does (ADR-0002). The fitted ``t2`` and ``fit_r2`` go to the DB
-(QHC-1497, QHC-1791). Operationally the T2 pipeline runs after a calibrated pi pulse (rabi), but this
-node's code does not depend on the rabi node: the QProgram plays the calibration file's pi pulse at half
-amplitude, and a stored pi-half pulse, which the tree does not recalibrate, fails the target.
+(QHC-1497, QHC-1791). Operationally the T2 pipeline runs after a calibrated π pulse (rabi), but this
+node's code does not depend on the rabi node: the QProgram plays the step's drive pulse, by default the
+calibration file's π pulse, at half amplitude. A stored π/2 pulse, which the tree does not recalibrate,
+is not played; a step that wants a π/2 pulse names it with ``drive_pi_half_pulse`` (QHC-2007).
 
 The T2 (Ramsey) QProgram is the shared ``qili_qprograms`` experiment (QHC-1928): the node builds it and
 runs it directly -- no ``experiment_class`` driver layer -- setting the operating point's hardware through
@@ -33,7 +34,6 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from qili_qprograms.bus_alias import Role, bus_alias
-from qili_qprograms.calibration import pulse_name
 from qili_qprograms.experiments import t2_ramsey
 
 from seqtante_open.controllers.calibration_node import AnalysisResult, FixedFluxNode, write_per_point
@@ -55,6 +55,8 @@ _EXPERIMENT_NAME = "t2_drag"
 #: (Rohde & Schwarz, dBm) or ``drive_gain`` (QCM-RF, [-1, 1]) the step must set.
 T2_DEFAULTS: Mapping[str, Any] = {
     "readout_ringup_time": 0,
+    # A π/2 pulse in Calibration.waveforms, played as is instead of the drive pulse at half amplitude.
+    "drive_pi_half_pulse": None,
     # Minimum R² a T2 fit must reach to pass the step.
     "min_r2": 0.8,
     # Maximum relative uncertainty (sigma_T2 / T2): catches a fit that clears R² but whose dephasing time
@@ -81,28 +83,29 @@ class T2Node(FixedFluxNode[None]):
     def _run_ramsey_sweep(self, target: Target) -> int:
         """Build the T2 (Ramsey) QProgram, set the operating point's hardware, run the sweep and stream it.
 
-        The QProgram is the shared ``qili_qprograms`` experiment: it plays ``pi-<op>`` at half amplitude (a
-        stored ``pi_half-<op>`` fails the target, see :meth:`_reject_stored_pi_half`) twice around an idle
-        wait and reads the ``readout-<op>`` pulse, its weights and the drive/readout IFs from the calibration
-        file. What it does not set -- the
-        drive/readout LOs, the readout attenuation and the drive source -- the shared
+        The QProgram is the shared ``qili_qprograms`` experiment: it plays the π/2 pulse of
+        :meth:`_drive_pulse_keys` twice around an idle wait and reads the step's readout pulse (by default
+        ``readout-<op>``), its weights and the drive/readout IFs from the calibration file. What it does not
+        set -- the drive/readout LOs, the readout attenuation and the drive source -- the shared
         :meth:`~seqtante_open.controllers.calibration_node.CalibrationNode._set_operating_point_hardware`
         sets from the operating point, through the restore handle so the run undoes it (ADR-0006).
         """
-        self._require_pulse(target, Role.readout, "readout")
-        operating_point = self._operating_point_name(target)
-        self._reject_stored_pi_half(target, operating_point)
+        readout_pulse = self._require_pulse(target, Role.readout, "readout")
+        drive_pulse, drive_pi_half_pulse = self._drive_pulse_keys(target)
         # Round, not truncate, so the stored time axis is the one t2_ramsey plays.
         durations_idle = np.rint(self._sweep(target, "idle_duration_sweep")).astype(int)
 
         qprogram = t2_ramsey(
             calibration=self.context.calibration,
             target=str(target),
-            operating_point=operating_point,
+            operating_point=self._operating_point_name(target),
             idle_duration_sweep=durations_idle,
             averages=self._param(target, "averages"),
             relax_duration=self._param(target, "relax_duration"),
             readout_ringup_time=self._param(target, "readout_ringup_time"),
+            readout_pulse_key=readout_pulse,
+            drive_pulse_key=drive_pulse,
+            drive_pi_half_pulse_key=drive_pi_half_pulse,
         )
 
         self._set_operating_point_hardware(target)
@@ -123,24 +126,21 @@ class T2Node(FixedFluxNode[None]):
             write=write_per_point,
         )
 
-    def _reject_stored_pi_half(self, target: Target, operating_point: str) -> None:
-        """Fail the target when ``pi_half-<operating_point>`` is stored, since ``t2_ramsey`` would play it over half the pi pulse.
+    def _drive_pulse_keys(self, target: Target) -> tuple[str | None, str | None]:
+        """The ``t2_ramsey`` drive keys ``(π, π/2)``: the step's ``drive_pi_half_pulse``, else its drive pulse.
 
-        The calibration tree recalibrates only ``pi-<operating_point>`` (rabi), so a stored pi-half pulse is not
-        kept in step with it and can rotate by other than pi/2 once rabi has moved the pi amplitude. The check
-        runs before any hardware is set.
+        A named π/2 pulse is played as is, and the step's drive pulse is then not used. Without one, the drive
+        pulse is :meth:`_require_pulse`'s, by default ``pi-<op>``, played at half amplitude even when
+        ``pi_half-<op>`` is stored, so the π pulse rabi recalibrates sets the rotation. Checked before any
+        hardware is set.
 
         Raises:
-            ValueError: if ``pi_half-<operating_point>`` is in ``Calibration.waveforms`` on the drive bus.
+            ValueError: if the pulse to play is not in ``Calibration.waveforms`` on the drive bus.
         """
-        pi_half = pulse_name("pi_half", operating_point)
-        drive_bus = bus_alias(target, Role.drive)
-        if self.context.calibration.has_waveform(drive_bus, pi_half):
-            raise ValueError(
-                f"{target}: {self.experiment} found a stored '{pi_half}' pulse on {drive_bus}, which t2_ramsey would "
-                f"play instead of '{pulse_name('pi', operating_point)}' at half amplitude; the calibration tree does "
-                f"not recalibrate it, so remove it from Calibration.waveforms"
-            )
+        pi_half = self._param(target, "drive_pi_half_pulse")
+        if pi_half is None:
+            return self._require_pulse(target, Role.drive, "pi"), None
+        return None, self._require_stored_pulse(target, Role.drive, pi_half, "the step's drive_pi_half_pulse names it")
 
     def analyze(self, target: Target, measurements: list[int]) -> AnalysisResult[None]:
         """Fit the oscillation, check it, save ``t2``/``fit_r2``, plot, and report T2 and its uncertainty in us; read-only.

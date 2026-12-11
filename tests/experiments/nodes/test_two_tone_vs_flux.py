@@ -232,6 +232,7 @@ def test_sweeps_the_z_loop_around_the_point_and_stores_the_measured_bias(calls):
     assert build["qdac_trigger_channel"] == QDAC_TRIGGER
     assert (build["drive_ringup_time"], build["drive_ringdown_time"], build["drive_n_sigmas"]) == (200, 200, 4)
     assert (build["overlap_time"], build["readout_ringup_time"]) == (0, 0)
+    assert build["readout_pulse_key"] == "readout-sweet_spot"
     # The node placed the point itself: the unswept x loop and the parked coupler sit at their stored
     # biases, and the line is at the point's LOs/attenuation with the drive armed.
     snap = platform.values_at_execute

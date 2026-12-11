@@ -116,6 +116,7 @@ def test_measure_builds_the_qili_sweep_and_sets_the_hardware(monkeypatch, exampl
     assert built["drive_ringdown_time"] == 200
     assert built["drive_n_sigmas"] == 4
     assert built["readout_ringup_time"] == 600
+    assert built["readout_pulse_key"] == "readout-sweet_spot"
     # The node set the operating point's hardware itself (snapshotted before the run restored it):
     # drive/readout LOs, readout attenuation, drive power, and the R&S IQ modulation and RF output.
     snap = platform.values_at_execute
